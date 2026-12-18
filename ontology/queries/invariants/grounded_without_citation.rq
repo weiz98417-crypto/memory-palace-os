@@ -1,0 +1,9 @@
+# GROUNDED 的建议至少要有一条引用。
+PREFIX mp: <https://memory-palace.example.com/ontology/>
+
+SELECT ?run ?state ?citationCount WHERE {
+  ?run a mp:AdviceRun ; mp:evidence_status "GROUNDED" .
+  OPTIONAL { ?run mp:state ?state }
+  OPTIONAL { ?run mp:citation_count ?citationCount }
+  FILTER(!BOUND(?citationCount) || ?citationCount < 1)
+}

@@ -181,6 +181,7 @@ def _auto_register_skills():
         ("context_trigger", "src.memory_palace.skills.context_trigger"),
         ("persona_extract", "src.memory_palace.skills.persona_extract"),
         ("todo_write", "src.memory_palace.skills.todo"),
+        ("ontology_qa", "src.memory_palace.skills.ontology_qa"),
     ]
 
     from loguru import logger

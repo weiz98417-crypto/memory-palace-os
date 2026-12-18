@@ -1,0 +1,12 @@
+# 风险解除 / 已关闭的事件不允许存在未完成的任务。
+PREFIX mp: <https://memory-palace.example.com/ontology/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+
+SELECT ?incident ?label ?task ?taskLabel ?taskStatus WHERE {
+  ?incident a mp:Incident ; mp:lifecycle ?lifecycle .
+  FILTER(?lifecycle IN ("RESOLVED", "CLOSED"))
+  ?task a mp:Task ; mp:taskForIncident ?incident ; mp:status ?taskStatus .
+  FILTER(?taskStatus != "DONE")
+  OPTIONAL { ?incident rdfs:label ?label }
+  OPTIONAL { ?task rdfs:label ?taskLabel }
+}

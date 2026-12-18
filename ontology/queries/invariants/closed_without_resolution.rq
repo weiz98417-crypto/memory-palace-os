@@ -1,0 +1,10 @@
+# 关闭的事件必须有 resolved_at：不能跳过风险解除直接关闭。
+PREFIX mp: <https://memory-palace.example.com/ontology/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+
+SELECT ?incident ?label WHERE {
+  ?incident a mp:Incident ;
+            mp:lifecycle "CLOSED" .
+  OPTIONAL { ?incident rdfs:label ?label }
+  FILTER NOT EXISTS { ?incident mp:resolved_at ?resolvedAt }
+}

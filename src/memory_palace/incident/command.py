@@ -46,6 +46,7 @@ from ..skills.memory_ops.contracts import (
 from ..skills.router.contracts import RouterInput, RouterOutput
 from .contracts import IncidentCommandRequest, IncidentCommandResult
 from .model_policy import AllowAllPreflight, CounterModelPreflight
+from ..ontology.definitions import definition_value_set
 from .telemetry import agent_span, incident_command_span, record_agent_outcome
 
 OutputT = TypeVar("OutputT", bound=BaseModel)
@@ -397,7 +398,7 @@ class PydanticAIIncidentCommand:
                 intent="incident_report",
                 severity=request.incident.priority,
                 summary=context.normalized_summary,
-                is_critical=request.incident.priority in {"P0", "P1"},
+                is_critical=str(request.incident.priority).upper() in definition_value_set("DEF-CRITICAL-PRIORITY-LEVELS"),
                 confidence=0.0,
                 risk_reason="\u8def\u7531\u4e0d\u53ef\u7528\uff0c\u4fdd\u7559\u4e8b\u4ef6\u539f\u59cb\u4f18\u5148\u7ea7",
             )

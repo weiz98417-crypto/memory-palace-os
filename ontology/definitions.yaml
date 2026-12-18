@@ -1,0 +1,93 @@
+# Memory Palace OS 运营口径 / 定义注册表
+#
+# 本文件登记影响判定与动作的业务口径。每条定义有唯一编号、业务定义、当前值、
+# 业务负责人、状态、版本与生效日期。状态为 PUBLISHED 的定义才可被运行时引用。
+# 运行时阈值与这里保持同值（见 tests/unit/test_ontology_definitions.py 的一致性校验）。
+
+schema_version: "1.0"
+updated_at: "2026-12-17"
+
+definitions:
+  - id: DEF-ZONE-CAPACITY-EAST-GATE
+    name: 东门集散区容量阈值
+    rule_code: EAST_GATE_CAPACITY
+    definition: 东门集散区瞬时承载人数上限；超过时触发 EAST_GATE_CAPACITY 态势告警
+    value: 1200
+    unit: 人
+    owner: 景区运营
+    status: PUBLISHED
+    version: "1.0"
+    effective_from: "2026-01-01"
+    keywords: ["东门", "东门集散区", "容量", "阈值"]
+    change_note: 初始版本，与 scenic.operations._ZONES 的 east-gate 容量一致
+    source: scenic.operations._ZONES
+
+  - id: DEF-ZONE-CAPACITY-VEHICLE-DEPOT
+    name: 观光车场站容量阈值
+    rule_code:
+    definition: 观光车场站瞬时承载人数上限
+    value: 180
+    unit: 人
+    owner: 景区运营
+    status: PUBLISHED
+    version: "1.0"
+    effective_from: "2026-01-01"
+    keywords: ["观光车场站", "场站", "容量", "阈值"]
+    change_note: 初始版本，与 scenic.operations._ZONES 的 vehicle-depot 容量一致
+    source: scenic.operations._ZONES
+
+  - id: DEF-ZONE-CAPACITY-MOUNTAIN-ROAD
+    name: 山地游线容量阈值
+    rule_code:
+    definition: 山地游线瞬时承载人数上限
+    value: 650
+    unit: 人
+    owner: 景区运营
+    status: PUBLISHED
+    version: "1.0"
+    effective_from: "2026-01-01"
+    keywords: ["山地游线", "山地", "容量", "阈值"]
+    change_note: 初始版本，与 scenic.operations._ZONES 的 mountain-road 容量一致
+    source: scenic.operations._ZONES
+
+  - id: DEF-ZONE-CAPACITY-LAKE-ZONE
+    name: 镜湖游览区容量阈值
+    rule_code:
+    definition: 镜湖游览区瞬时承载人数上限
+    value: 900
+    unit: 人
+    owner: 景区运营
+    status: PUBLISHED
+    version: "1.0"
+    effective_from: "2026-01-01"
+    keywords: ["镜湖", "镜湖游览区", "容量", "阈值"]
+    change_note: 初始版本，与 scenic.operations._ZONES 的 lake-zone 容量一致
+    source: scenic.operations._ZONES
+
+  - id: DEF-VEHICLE-VIBRATION-THRESHOLD
+    name: 观光车振动阈值
+    rule_code: VEHICLE_12_RIGHT_REAR_WHEEL
+    definition: 观光车右后轮振动速度上限（mm/s）；超过时视为右后轮异常
+    value: 6.0
+    unit: mm/s
+    owner: 设备安全
+    status: PUBLISHED
+    version: "1.0"
+    effective_from: "2026-01-01"
+    keywords: ["振动", "观光车振动", "阈值"]
+    change_note: 初始版本，与 scenic.adapters 的 threshold_mm_s 一致
+    source: scenic.adapters
+
+  - id: DEF-CRITICAL-PRIORITY-LEVELS
+    name: 紧急处置优先级
+    rule_code:
+    definition: 达到紧急处置门槛的优先级集合（Router 输出 is_critical 的依据）
+    value: "P0,P1"
+    unit: 优先级
+    owner: 景区运营
+    status: PUBLISHED
+    version: "1.0"
+    effective_from: "2026-01-01"
+    keywords: ["紧急", "优先级", "P0", "P1"]
+    change_note: 初始版本，与 scenic.advice_request 的紧急优先级判断一致
+    source: scenic.advice_request

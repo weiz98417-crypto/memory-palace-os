@@ -1,0 +1,16 @@
+# Memory Palace OS 业务本体版本记录
+#
+# 版本号遵循语义化版本（MAJOR.MINOR.PATCH）：
+# - MAJOR：删除类/属性/关系/枚举值，或收窄/变更既有 range、key、multivalued
+# - MINOR：新增类/属性/关系/枚举值（向后兼容）
+# - PATCH：仅描述、注释等非模型元数据调整
+# 每次变更 scenic.yaml 的版本都必须在这里登记；基线快照保存在 ontology/versions/scenic-<version>.yaml。
+schema_version: "1.0"
+ontology: memory-palace-scenic
+updated_at: "2026-12-17"
+
+entries:
+  - version: "1.0.0"
+    date: "2026-12-17"
+    compatibility: INITIAL
+    change_note: 初始版本基线：冻结事件响应环与经验传承环本体（26 类 / 49 关系 / 16 枚举）

@@ -22,6 +22,8 @@ from ...auth import get_request_db, require_auth, require_roles
 from ...errors import api_error
 from ....config.secrets import read_secret
 from ....core.event_dossier import build_event_dossier
+from ....core.approval_freshness import check_approval_freshness
+from ....ontology.actions import evaluate_action
 from ....core.runtime_recovery import list_recent_global_recovery_runs
 from ....core.sensitive_output import public_error_message, public_record
 from ....core.simulator_outbox import (
@@ -657,6 +659,7 @@ async def request_controlled_action(
                 ) from exc
         evidence_snapshot = {
             "captured_at": time.time(),
+            "as_of": time.time(),
             "action_code": action_code or None,
             "event_business_id": event.get("business_id"),
             "task": {
@@ -865,6 +868,47 @@ async def approve_request(
         "SELECT * FROM approval_requests WHERE approval_id = ? AND venue_id = ?",
         (approval_id, admin_user["venue_id"]),
     )
+    # 确认时重核：审批依据的事实快照是否仍与当前事实一致；事实变了必须重新发起审批。
+    freshness = {"ok": True, "reasons": []}
+    if approval is not None:
+        freshness = await check_approval_freshness(db, approval=approval)
+    action_result = evaluate_action(
+        "APPROVE_REQUEST",
+        {
+            "actor": {"role": admin_user.get("role")},
+            "approval": {
+                "exists": approval is not None,
+                "pending": bool(
+                    approval is not None
+                    and approval.get("status") == "PENDING"
+                    and approval.get("execution_status") == "NOT_STARTED"
+                ),
+            },
+            "freshness": {
+                "ok": bool(freshness["ok"]),
+                "reasons": freshness.get("reasons") or [],
+            },
+        },
+    )
+    if not action_result["ok"]:
+        violation = action_result["violations"][0]
+        status_code = int(violation.get("http_status") or 409)
+        if status_code == 404 and not violation.get("error_code"):
+            raise HTTPException(
+                status_code=404,
+                detail=violation.get("message") or "Approval not found or already processed",
+            )
+        details = None
+        if violation.get("details") is not None:
+            details = {"reasons": violation.get("details")}
+        raise api_error(
+            request,
+            status_code,
+            violation.get("error_code") or "APPROVAL_REJECTED",
+            violation.get("message") or "",
+            violation.get("suggestion") or "",
+            details=details,
+        )
     request_level_trace_id = request_trace_id(request)
     trace_id = approval.get("correlation_trace_id") if approval else None
     trace_id = trace_id or request_level_trace_id

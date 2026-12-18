@@ -1,0 +1,187 @@
+# Memory Palace OS 业务本体 → PostgreSQL 映射
+#
+# 本文件是对象到源表的声明式记录（由 src/memory_palace/ontology/exporter.py 实现导出）。
+# 由 src/memory_palace/ontology/mapping.py 做静态校验（类/属性/关系）与数据库表列对账。
+# 规则：
+# - PostgreSQL 是唯一业务事实源；RDF 图只是派生投影，可以随时全量重建。
+# - 对象身份来自源表主键；跨对象关系按业务键（event_id / incident_id）解析。
+# - 不复制敏感字段（密码哈希、附件内容、正文文本）。
+
+objects:
+  Venue:
+    source: venues
+    pk: id
+    fields: {venue_id: id, name: name, status: status}
+
+  Zone:
+    source: 静态配置（scenic.operations._ZONES）
+    pk: zone_id
+    fields: {name: name, capacity: capacity}
+    note: 当前无独立表；容量阈值来自 ontology/definitions.yaml（DEF-ZONE-CAPACITY-*），_ZONES 运行时从定义注册表读取；坐标属于演示配置
+
+  User:
+    source: users
+    pk: id
+    fields: {display_name: display_name, role: role, department: department, job_title: job_title, status: status}
+    relations: {inVenue: venue_id → Venue}
+
+  MonitoringSignal:
+    source: scenic_monitoring_signals
+    pk: id
+    fields: {signal_type: signal_type, source_type: source_type, source_key: source_key, simulated_at: simulated_at, recorded_at: recorded_at}
+    relations: {inVenue: venue_id → Venue, observedInZone: zone_id → Zone}
+
+  SituationAlert:
+    source: scenic_situation_alerts
+    pk: id
+    fields: {business_id: business_id, rule_code: rule_code, severity: severity, status: status, title: title, created_at: created_at, updated_at: updated_at, recovered_at: recovered_at}
+    relations:
+      - inVenue: venue_id → Venue
+      - observedInZone: zone_id → Zone
+      - firstSignal: first_signal_id → MonitoringSignal
+      - latestSignal: latest_signal_id → MonitoringSignal
+      - convertedToIncident: incident_id → Incident
+      - governedBy: rule_code → Definition.rule_code
+
+  Incident:
+    source: scenic_incidents
+    pk: incident_id
+    fields: {event_id: event_id, lifecycle: lifecycle, priority: priority, title: title, conversion_reason: conversion_reason, converted_by: converted_by, resolved_at: resolved_at, closed_at: closed_at, created_at: created_at, updated_at: updated_at}
+    relations: {inVenue: venue_id → Venue, convertedFromAlert: scenic_situation_alerts.incident_id, repairTask: repair_task_id → Task, diversionTask: diversion_task_id → Task}
+
+  EventEvidence:
+    source: scenic_event_evidence
+    pk: id
+    fields: {evidence_type: evidence_type, submitted_by: submitted_by, simulated_at: simulated_at, recorded_at: recorded_at}
+    relations: {evidenceOfIncident: incident_id → Incident, submittedBy: submitted_by → User}
+
+  AdviceRun:
+    source: scenic_commands
+    filter: "command_type IN ('GENERATE_ADVICE', 'DRAFT_DISPATCH', 'SUMMARIZE_CLOSURE')"
+    pk: id
+    fields: {state: status, created_at: created_at, updated_at: updated_at}
+    derived:
+      - incident_id / step / attempt: 从 idempotency_key（advice:{incident_id}:{step}:{attempt}）解析
+      - evidence_status / citation_count: 从 response_json 的 advice.evidence_status 与 advice.citations 提取
+      - mode: command_type 映射（GENERATE_ADVICE→ADVICE、DRAFT_DISPATCH→DISPATCH_DRAFT、SUMMARIZE_CLOSURE→CLOSURE_SUMMARY）
+
+  AdviceDecision:
+    source: event_activities（activity_type IN ('ADVICE_DECIDED','ADVICE_SUPERSEDED','ADVICE_DECISION_CORRECTED')）
+    pk: id
+    fields: {decision: payload.decision, reason_code: payload.reason_code, reason_text: payload.reason_text, decided_by: payload.decided_by, decided_at: payload.decided_at}
+    derived: decisionOfAdviceRun 来自 payload.advice_run_id
+
+  Task:
+    source: tasks
+    pk: id
+    fields: {business_id: business_id, description: description, status: status, assigned_user_id: assigned_user_id, created_at: created_at, completed_at: completed_at}
+    relations: {taskForIncident: tasks.event_id → scenic_incidents.event_id, dependsOn: dependencies JSON 数组, assignedTo: assigned_user_id → User}
+
+  Approval:
+    source: approval_requests
+    pk: approval_id
+    fields: {business_id: business_id, tool_name: tool_name, status: status, execution_status: execution_status, requested_by: requested_by, requested_at: requested_at, reviewed_by: reviewed_by, reviewed_at: reviewed_at}
+    relations: {approvalForIncident: event_id → Incident.event_id, approvalForTask: task_id → Task}
+
+  NotificationReceipt:
+    source: scenic_notification_receipts
+    pk: id
+    fields: {status: status, delivered_at: delivered_at, acknowledged_at: acknowledged_at, receipt_at: receipt_at}
+    relations: {receiptForIncident: incident_id → Incident, receiptForTask: task_id → Task}
+
+  EventActivity:
+    source: event_activities
+    pk: id
+    fields: {activity_type: activity_type, created_by: created_by, created_at: created_at}
+    relations: {activityOfIncident: event_id → Incident.event_id}
+
+  Finding:
+    source: watcher_findings
+    pk: id
+    fields: {finding_type: finding_type, severity: severity, title: title, status: status, created_at: created_at, closed_at: closed_at}
+    relations: {findingForIncident: event_id → Incident.event_id}
+
+  ModelCall:
+    source: llm_call_logs
+    pk: id
+    fields: {agent_name: agent_name, model_name: model_name, status: status, is_mock: is_mock, latency_seconds: latency_seconds, total_tokens: total_tokens, created_at: created_at}
+
+  KnowledgeHit:
+    source: scenic_knowledge_hits
+    pk: id
+    fields: {query_text: query_text, source_type: source_type, source_id: source_id, source_version: source_version, score: score, recorded_at: recorded_at}
+    relations: {hitForIncident: incident_id → Incident, hitReferencesSOP: source_id → SOP}
+
+  SOP:
+    source: sop_documents
+    pk: id
+    fields: {category: category, title: title, version: version, status: status, published_at: published_at, created_at: created_at}
+
+  SOPVersion:
+    source: sop_versions
+    pk: id
+    fields: {version: version, status: status, change_note: change_note, created_at: created_at}
+    relations: {sopVersionOf: sop_id → SOP}
+
+  KnowledgeGap:
+    source: scenic_knowledge_gap_annotations
+    pk: gap_id
+    fields: {normalized_query: normalized_query, status: status, resolution_type: resolution_type, resolution_note: resolution_note}
+    relations: {gapInTopic: scenic_knowledge_gap_topic_members.gap_id → KnowledgeTopic}
+
+  KnowledgeTopic:
+    source: scenic_knowledge_gap_topics
+    pk: id
+    fields: {name: name, status: status}
+
+  ExpertProfile:
+    source: expert_profiles
+    pk: id
+    fields: {display_name: display_name, job_title: job_title, department: department, years_experience: years_experience, authorization_status: authorization_status, status: status}
+    relations: {inVenue: venue_id → Venue}
+
+  ExperienceInterview:
+    source: experience_interviews
+    pk: id
+    fields: {title: title, status: status, completed_at: completed_at, created_at: created_at}
+    relations: {interviewWithExpert: expert_id → ExpertProfile}
+
+  ExperienceCard:
+    source: experience_cards
+    pk: id
+    fields: {title: title, status: status, current_version: current_version, published_version: published_version, index_status: index_status, created_at: created_at}
+    relations:
+      - cardFromInterview: source_interview_id → ExperienceInterview
+      - cardFromIncident: source_event_id → Incident.event_id
+      - cardByExpert: expert_id → ExpertProfile
+
+  ExperienceVersion:
+    source: experience_card_versions
+    pk: id
+    fields: {version_number: version_number, change_note: change_note, created_at: created_at}
+    relations: {experienceVersionOf: card_id → ExperienceCard}
+
+  ExperienceUsage:
+    source: experience_usage_logs
+    pk: id
+    fields: {usage_type: usage_type, created_at: created_at}
+    relations: {usageOfCard: card_id → ExperienceCard}
+
+  Definition:
+    source: ontology/definitions.yaml（版本化运营口径 / 定义注册表）
+    pk: definition_id
+    fields:
+      definition_id: id
+      name: name
+      definition: definition
+      value: value
+      unit: unit
+      rule_code: rule_code
+      owner: owner
+      status: status
+      version: version
+      effective_from: effective_from
+      change_note: change_note
+      source: source
+    relations: {governedBy: SituationAlert.rule_code → Definition.rule_code}
+    note: 仅 PUBLISHED 定义可被运行时引用；建议/告警 details 记录 definition_id 与 definition_version

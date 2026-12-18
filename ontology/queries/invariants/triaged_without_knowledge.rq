@@ -1,0 +1,10 @@
+# 越过 DETECTED 的事件必须已有已核验知识命中。
+PREFIX mp: <https://memory-palace.example.com/ontology/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+
+SELECT ?incident ?lifecycle ?label WHERE {
+  ?incident a mp:Incident ; mp:lifecycle ?lifecycle .
+  FILTER(?lifecycle != "DETECTED")
+  FILTER NOT EXISTS { ?incident mp:hasKnowledgeHit ?hit }
+  OPTIONAL { ?incident rdfs:label ?label }
+}

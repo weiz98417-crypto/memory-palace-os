@@ -1,0 +1,338 @@
+# Memory Palace OS 业务动作规格（动作本体）
+#
+# 每个动作声明：作用对象（target_class）、允许角色（actor_roles）、前置条件
+# （preconditions，按顺序求值，命中第一条违规即拒绝）与效果（effects，文档化）。
+# 运行时由 src/memory_palace/ontology/actions.py 解释执行；错误类型/文案与既有
+# 命令门禁保持一致，因此改这里的前置条件即可改变运行时门禁行为。
+#
+# 前置条件字段：
+#   id / description        条件标识与业务说明
+#   when                    可选条件列表（全部满足时该条件才生效）
+#   fact / op / value       从事实上下文中取值并比较；op 支持
+#                           eq, ne, in, not_in, gte, lte, gt, lt,
+#                           is_true, is_false, is_null, not_null, empty, not_empty
+#   error_type              违规时异常类型：conflict（默认）/ value_error /
+#                           permission_denied / not_found / stale
+#   message                 违规文案，可用 {fact.path} 引用事实变量
+#   http_status/error_code  仅 HTTP 适配层使用（status/error code）
+#   details_fact            仅 HTTP 适配层使用：附加 details 的事实路径
+#
+# 事实上下文由各命令处理器组装后传入 evaluate_action(action_id, facts)；
+# 本文件不直接访问数据库，业务事实仍以 PostgreSQL 为准。
+schema_version: "1.0"
+ontology: memory-palace-scenic
+version: "1.0.0"
+updated_at: "2026-12-17"
+
+actions:
+  CONVERT_ALERT:
+    label: 告警升级为运营事件
+    description: 将仍在活跃的态势告警（首个事件需包含 12 号观光车故障告警）升级为“发现”阶段的运营事件
+    target_class: SituationAlert
+    actor_roles: [manager, admin]
+    preconditions:
+      - id: alerts_selected
+        description: 至少选择一个告警
+        fact: payload.alert_count
+        op: gte
+        value: 1
+        error_type: value_error
+        message: at least one alert_id is required
+      - id: alerts_available
+        description: 所选告警必须全部属于当前场地且存在
+        fact: alert.unavailable_count
+        op: eq
+        value: 0
+        message: one or more alerts are unavailable
+      - id: alerts_active
+        description: 只有仍在活跃的告警可以升级为事件
+        fact: alert.non_active_count
+        op: eq
+        value: 0
+        message: only active alerts can be converted
+      - id: vehicle_fault_alert_present
+        description: 首个事件必须包含 12 号观光车右后轮故障告警
+        fact: alert.has_vehicle_fault
+        op: is_true
+        message: the first incident requires the vehicle fault alert
+    effects:
+      - 创建处于“发现”阶段的运营事件及确认事件记录
+      - 将所选告警关联到该运营事件
+      - 记录审计日志与事件时间线
+
+  ADD_EVIDENCE:
+    label: 补充现场证据
+    description: 在发现或研判阶段提交现场文字与可选附件证据
+    target_class: EventEvidence
+    actor_roles: [operator, manager, admin]
+    preconditions:
+      - id: incident_exists
+        description: 事件必须存在且属于当前场地
+        fact: incident.exists
+        op: is_true
+        message: scenic incident was not found
+      - id: evidence_window
+        description: 仅在“发现”或“研判”阶段接受现场证据
+        fact: incident.lifecycle
+        op: in
+        value: [DETECTED, TRIAGED]
+        message: field evidence is only accepted during detection or triage
+      - id: evidence_text_present
+        description: 证据文字不能为空
+        fact: payload.has_text
+        op: is_true
+        error_type: value_error
+        message: field evidence text is required
+      - id: attachment_available
+        description: 附件必须存在且归属当前员工
+        when:
+          - fact: attachment.provided
+            op: is_true
+        fact: attachment.available
+        op: is_true
+        message: attachment is unavailable to the current employee
+      - id: attachment_scan_passed
+        description: 附件必须通过安全扫描
+        when:
+          - fact: attachment.provided
+            op: is_true
+        fact: attachment.scan_passed
+        op: is_true
+        message: attachment has not passed the safety scan
+    effects:
+      - 创建现场证据记录
+      - 记录证据提交动态与审计日志
+      - 若研判所需证据和知识已齐备则推进到“研判”阶段
+
+  DECIDE_ADVICE:
+    label: 对建议做人工决定
+    description: 值班经理或管理员对当前建议记录“采纳”“忽略”或“不等待直接推进”决定
+    target_class: AdviceDecision
+    actor_roles: [manager, admin]
+    preconditions:
+      - id: incident_exists
+        description: 事件必须存在且属于当前场地
+        fact: incident.exists
+        op: is_true
+        message: scenic incident was not found
+      - id: advice_available
+        description: 当前事件必须存在可决定的建议运行
+        fact: advice.exists
+        op: is_true
+        message: no advice run is available for decision
+      - id: advice_run_current
+        description: 决定必须引用当前建议运行
+        fact: advice.run_id_matches
+        op: is_true
+        message: advice decision must reference the current advice run
+      - id: decision_allowed
+        description: 决定必须属于当前建议状态允许的动作列表
+        fact: advice.decision_allowed
+        op: is_true
+        message: advice decision is not allowed for the current advice state
+      - id: expected_state_matches
+        description: 客户端看到的建议状态必须仍与当前状态一致
+        fact: advice.expected_state_matches
+        op: is_true
+        message: advice state changed before the decision was recorded
+      - id: reason_code_required
+        description: 忽略或不等待推进必须提供结构化理由码
+        when:
+          - fact: payload.reason_required
+            op: is_true
+        fact: payload.reason_code_valid
+        op: is_true
+        error_type: value_error
+        message: reason_code is required for ignore or proceed decisions
+      - id: reason_text_required_for_other
+        description: 理由为“其他”时必须填写补充说明
+        when:
+          - fact: payload.reason_other
+            op: is_true
+        fact: payload.reason_text_present
+        op: is_true
+        error_type: value_error
+        message: reason_text is required when reason_code is OTHER
+      - id: advice_facts_fresh
+        description: 采纳建议前必须重核优先级、现场证据与知识命中集合未变化
+        when:
+          - fact: payload.decision
+            op: eq
+            value: ADOPT
+        fact: facts.fresh
+        op: is_true
+        message: "advice facts changed since generation ({facts.stale_text}); regenerate the advice before adopting"
+      - id: durable_run_not_superseded
+        description: 已过期的建议不能再次决定
+        when:
+          - fact: durable_run.exists
+            op: is_true
+        fact: durable_run.not_superseded
+        op: is_true
+        message: a superseded advice cannot be decided again
+      - id: durable_run_state_matches
+        description: 建议的持久化状态必须与当前展示状态一致
+        when:
+          - fact: durable_run.exists
+            op: is_true
+        fact: durable_run.matches_advice_state
+        op: is_true
+        message: advice state changed before the decision was recorded
+    effects:
+      - 记录人工决定及当时的事实快照
+      - 在“不等待直接推进”时把未完成建议置为“已过期”
+      - 记录审计并继续后续执行流程
+
+  CREATE_REPAIR_TASK:
+    label: 创建检修任务并发起高风险审批
+    description: 在“研判”阶段生成派单草稿、检修任务与停运/启用备用车的高风险审批
+    target_class: Task
+    actor_roles: [manager, admin]
+    preconditions:
+      - id: incident_exists
+        description: 事件必须存在且属于当前场地
+        fact: incident.exists
+        op: is_true
+        message: scenic incident was not found
+      - id: incident_triaged
+        description: 检修任务只能针对“已研判”事件创建
+        fact: incident.lifecycle
+        op: eq
+        value: TRIAGED
+        message: repair task requires a TRIAGED incident
+      - id: approval_cooldown_clear
+        description: 高风险决策审批冷却期必须已结束
+        fact: permission.cooldown_remaining
+        op: lte
+        value: 0
+        message: "high-risk vehicle decision did not enter approval; retry after {permission.cooldown_retry_seconds}s"
+    effects:
+      - 生成派单草稿
+      - 创建检修任务并发起车辆处置决策审批
+      - 将事件推进到“派单”阶段、通知负责人并记录审计
+
+  CREATE_DIVERSION_TASK:
+    label: 创建客流分流任务
+    description: 在处置中阶段针对东门容量告警创建单向分流任务
+    target_class: Task
+    actor_roles: [manager, admin]
+    preconditions:
+      - id: incident_exists
+        description: 事件必须存在且属于当前场地
+        fact: incident.exists
+        op: is_true
+        message: scenic incident was not found
+      - id: incident_mitigating
+        description: 分流任务只能针对“处置中”事件创建
+        fact: incident.lifecycle
+        op: eq
+        value: MITIGATING
+        message: diversion task requires an incident under mitigation
+      - id: east_gate_alert_active
+        description: 事件所属运行中必须存在仍在活跃的东门容量告警
+        fact: alert.east_gate_active
+        op: is_true
+        message: east gate crowd alert is not active
+    effects:
+      - 创建分流任务（依赖检修任务）并通知负责人
+      - 将东门容量告警关联到事件并记录动态、审计日志
+
+  RESOLVE_INCIDENT:
+    label: 解除事件风险
+    description: 在处置中阶段确认任务、审批、证据、知识命中与告警恢复条件后解除风险
+    target_class: Incident
+    actor_roles: [manager, admin]
+    preconditions:
+      - id: incident_exists
+        description: 事件必须存在且属于当前场地
+        fact: incident.exists
+        op: is_true
+        message: scenic incident was not found
+      - id: incident_mitigating
+        description: 事件必须处于“处置中”才能解除风险
+        fact: incident.lifecycle
+        op: eq
+        value: MITIGATING
+        message: incident must be MITIGATING before resolution
+      - id: tasks_completed
+        description: 至少存在检修与分流两条任务且全部“已完成”
+        fact: incident.tasks_completed
+        op: is_true
+        message: all repair and diversion tasks must be completed
+      - id: decision_approval_succeeded
+        description: 车辆决策高风险审批必须“已批准”且“执行成功”
+        fact: incident.decision_approval_succeeded
+        op: is_true
+        message: vehicle decision approval must succeed
+      - id: evidence_and_sop_ready
+        description: 必须存在带附件的现场证据与已核验的标准作业程序知识命中
+        fact: incident.evidence_and_sop_ready
+        op: is_true
+        message: field image evidence and a verified SOP hit are required
+      - id: alerts_recovered
+        description: 关联的态势告警必须全部恢复
+        fact: incident.active_alert
+        op: is_false
+        message: linked situation alerts must recover before resolution
+    effects:
+      - 将事件推进到“风险解除”阶段
+      - 记录审计日志
+
+  CLOSE_INCIDENT:
+    label: 关闭运营事件
+    description: 授权负责人确认风险解除后关闭事件并沉淀经验卷宗
+    target_class: Incident
+    actor_roles: [manager, admin]
+    preconditions:
+      - id: incident_exists
+        description: 事件必须存在且属于当前场地
+        fact: incident.exists
+        op: is_true
+        message: scenic incident was not found
+      - id: incident_resolved
+        description: 事件必须处于“风险解除”或“已关闭”才能关闭
+        fact: incident.lifecycle
+        op: in
+        value: [RESOLVED, CLOSED]
+        message: incident must be RESOLVED before it can be CLOSED
+    effects:
+      - 生成关闭摘要并结算未决建议
+      - 将事件推进到“已关闭”，更新事件记录与经验索引
+      - 记录审计日志
+
+  APPROVE_REQUEST:
+    label: 批准高风险审批
+    description: 管理员或值班经理批准待处理的高风险审批请求并执行受控动作
+    target_class: Approval
+    actor_roles: [admin, manager]
+    preconditions:
+      - id: snapshot_fresh
+        description: 审批依据的事实快照必须与当前事实一致
+        when:
+          - fact: approval.exists
+            op: is_true
+        fact: freshness.ok
+        op: is_true
+        error_type: stale
+        http_status: 409
+        error_code: APPROVAL_SNAPSHOT_STALE
+        message: 审批依据的事实已变化，不能按原审批继续执行。
+        suggestion: 刷新事实后重新发起审批。
+        details_fact: freshness.reasons
+      - id: approval_exists
+        description: 审批单必须存在且属于当前场地
+        fact: approval.exists
+        op: is_true
+        error_type: not_found
+        http_status: 404
+        message: Approval not found or already processed
+      - id: approval_pending
+        description: 审批单必须处于“待审批”且尚未开始执行
+        fact: approval.pending
+        op: is_true
+        error_type: not_found
+        http_status: 404
+        message: Approval not found or already processed
+    effects:
+      - 将审批置为“已批准”并执行受控动作
+      - 记录审批与执行审计并回写事件

@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from ..ontology.definitions import definition_value
+
 
 @dataclass(frozen=True)
 class MonitoringSignal:
@@ -52,7 +54,7 @@ class DeviceAdapter:
                     "status": "FAULT",
                     "fault_code": "RIGHT_REAR_WHEEL_ABNORMAL",
                     "vibration_mm_s": 9.4,
-                    "threshold_mm_s": 6.0,
+                    "threshold_mm_s": definition_value("DEF-VEHICLE-VIBRATION-THRESHOLD", None),
                     "label": "12 号观光车右后轮异常",
                 },
             ),
@@ -68,7 +70,7 @@ class DeviceAdapter:
                     "status": "ISOLATED",
                     "fault_code": None,
                     "vibration_mm_s": 0.0,
-                    "threshold_mm_s": 6.0,
+                    "threshold_mm_s": definition_value("DEF-VEHICLE-VIBRATION-THRESHOLD", None),
                     "label": "12 号观光车已隔离，设备风险解除",
                 },
             ),
@@ -87,7 +89,7 @@ class CrowdAdapter:
                 "ZONE_OCCUPANCY",
                 {
                     "people": 1360,
-                    "capacity_threshold": 1200,
+                    "capacity_threshold": definition_value("DEF-ZONE-CAPACITY-EAST-GATE", None),
                     "trend": "RISING",
                     "label": "东门客流上升并超过容量阈值",
                 },
@@ -101,7 +103,7 @@ class CrowdAdapter:
                 "ZONE_OCCUPANCY",
                 {
                     "people": 820,
-                    "capacity_threshold": 1200,
+                    "capacity_threshold": definition_value("DEF-ZONE-CAPACITY-EAST-GATE", None),
                     "trend": "FALLING",
                     "label": "东门客流恢复安全范围",
                 },

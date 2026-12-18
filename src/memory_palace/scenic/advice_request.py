@@ -16,9 +16,15 @@ from ..agent_contracts.models import (
     VerifiedKnowledge,
 )
 from ..incident.contracts import IncidentCommandPrior, IncidentCommandRequest
+from ..ontology.definitions import definition_value_set
 from ..skills.context_trigger.contracts import ContextTriggerOutput
 from ..skills.memory_ops.contracts import MemoryOpsOutput
 from ..skills.router.contracts import RouterOutput
+
+
+def _critical_priorities() -> set[str]:
+    """Critical priority levels come from the published definition registry."""
+    return definition_value_set("DEF-CRITICAL-PRIORITY-LEVELS")
 
 
 def knowledge_hits(incident_view: dict[str, Any]) -> list[KnowledgeHit]:
@@ -249,7 +255,7 @@ def _prior_routing(value: Any, incident: IncidentSnapshot) -> RouterOutput:
         intent="incident_report",
         severity=incident.priority,
         summary=incident.title,
-        is_critical=incident.priority in {"P0", "P1"},
+        is_critical=str(incident.priority).upper() in _critical_priorities(),
         confidence=0.0,
         risk_reason="dispatch draft uses the persisted incident priority",
     )

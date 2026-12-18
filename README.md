@@ -134,6 +134,8 @@ powershell -ExecutionPolicy Bypass -File scripts/scenic.ps1 start -ModelCache $e
 
 默认 Compose 栈包含 App、PostgreSQL、Redis、Nginx 和 TEI 嵌入服务；`tei-reranker`、`agent-runtime`、`tracing` 等按需启用。版本、资源预算和启动顺序见 [部署 profiles](docs/architecture/scenic-agent-deployment-profiles.md)。
 
+业务本体语义层（可选）：`ontology/scenic.yaml` 定义事件响应环与经验传承环的对象/关系/枚举，`--profile ontology` 启动的 Oxigraph 承载派生 RDF 图，提供概念查询、事件证据链关系图与 SPARQL 不变量审计；见 [业务本体语义层](docs/architecture/ontology-semantic-layer.md)。
+
 技术栈与选型理由见 [ADR-0018](docs/adr/0018-agent-chain-as-scenic-incident-trunk.md) 与
 [ADR-0019](docs/adr/0019-agent-runtime-stack-selection.md)；运行时差距与风险见
 [docs/architecture/agent-runtime-gap-review.md](docs/architecture/agent-runtime-gap-review.md)。

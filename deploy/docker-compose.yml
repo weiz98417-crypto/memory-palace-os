@@ -91,6 +91,8 @@ services:
       HATCHET_HEALTH_URL: ${HATCHET_HEALTH_URL:-http://hatchet-api:8080/api/live}
       JAEGER_HEALTH_URL: ${JAEGER_HEALTH_URL:-}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      # 可选：业务本体 RDF 图存储（docker compose --profile ontology up -d oxigraph）
+      OXIGRAPH_URL: ${OXIGRAPH_URL:-}
     volumes:
       - app-logs:/app/data/logs
       - attachment-data:/app/data/attachments
@@ -535,6 +537,22 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  oxigraph:
+    # 可选：业务本体派生 RDF 图（SPARQL 审计/查询）。用 --profile ontology 启动。
+    image: ghcr.io/oxigraph/oxigraph:latest
+    profiles: ["ontology"]
+    restart: unless-stopped
+    command: ["serve", "--location", "/data", "--bind", "0.0.0.0:7878"]
+    volumes:
+      - oxigraph-data:/data
+    ports:
+      - "127.0.0.1:${OXIGRAPH_PORT:-7878}:7878"
+    networks:
+      - data-plane
+      - egress
+    security_opt:
+      - no-new-privileges:true
+
   postgres:
     image: pgvector/pgvector:0.8.1-pg15-bookworm
     restart: unless-stopped
@@ -601,6 +619,7 @@ services:
 volumes:
   pg-data:
   redis-data:
+  oxigraph-data:
   app-logs:
   attachment-data:
   workspaces-data:

@@ -1,0 +1,1000 @@
+id: https://memory-palace.example.com/ontology/scenic
+name: memory-palace-scenic
+title: Memory Palace OS 景区应急与经验传承业务本体
+description: >-
+  Memory Palace OS 的唯一业务本体事实源。定义事件响应环（信号、告警、事件、
+  建议、决定、任务、审批、回执）与经验传承环（SOP、知识命中、知识缺口、
+  访谈、经验卡、使用记录）的核心对象、关系与枚举。
+  PostgreSQL 保存运行事实；本文件定义概念模型；RDF 图是派生投影。
+license: MIT
+version: "1.0.0"
+updated_at: "2026-12-17"
+
+prefixes:
+  linkml: https://w3id.org/linkml/
+  mp: https://memory-palace.example.com/ontology/
+  mpi: https://memory-palace.example.com/instance/
+  rdfs: http://www.w3.org/2000/01/rdf-schema#
+  xsd: http://www.w3.org/2001/XMLSchema#
+
+default_prefix: mp
+default_range: string
+
+imports:
+  - linkml:types
+
+# ============ 枚举 ============
+
+enums:
+  IncidentLifecycle:
+    description: 运营事件七态生命周期，状态迁移必须留下操作者与证据
+    permissible_values:
+      DETECTED: 发现
+      TRIAGED: 研判
+      DISPATCHED: 派单
+      ACKNOWLEDGED: 接单
+      MITIGATING: 处置中
+      RESOLVED: 风险解除
+      CLOSED: 关闭
+
+  Severity:
+    description: 事件与告警的严重度分级
+    permissible_values:
+      P0: 最高
+      P1: 高
+      P2: 中
+      P3: 低
+      P4: 最低
+
+  AlertStatus:
+    description: 态势告警状态。告警可自愈，恢复不等于事件关闭
+    permissible_values:
+      ACTIVE: 活跃
+      RECOVERED: 已恢复
+
+  EvidenceStatus:
+    description: 建议的证据三态
+    permissible_values:
+      GROUNDED: 有依据
+      NO_EVIDENCE: 没有依据
+      RETRIEVAL_FAILED: 未获得建议
+
+  AdviceState:
+    description: 建议运行五态，后三态为终态
+    permissible_values:
+      PENDING: 待处理
+      RUNNING: 运行中
+      READY: 已就绪
+      FAILED: 失败
+      SUPERSEDED: 已过期
+
+  DecisionType:
+    description: 人面对建议的三种决定
+    permissible_values:
+      ADOPT: 采纳
+      IGNORE: 忽略
+      PROCEED_WITHOUT_WAITING: 不等待直接推进
+
+  ReasonCode:
+    description: 忽略或不等待时必填的结构化理由码
+    permissible_values:
+      NO_BASIS: 没有依据
+      NOT_APPLICABLE: 场景不适用
+      EVIDENCE_CONFLICT: 证据冲突
+      HUMAN_JUDGMENT: 人的专业判断
+      OTHER: 其他
+
+  TaskStatus:
+    description: 任务状态
+    permissible_values:
+      PENDING: 待执行
+      RUNNING: 执行中
+      DONE: 已完成
+      FAILED: 执行失败
+      BLOCKED: 被依赖阻塞
+      STAGED: 等待启用
+
+  ApprovalStatus:
+    description: 高风险审批状态
+    permissible_values:
+      PENDING: 待审批
+      APPROVED: 已批准
+      REJECTED: 已拒绝
+
+  ExecutionStatus:
+    description: 审批后动作的执行状态，批准与执行不是同一件事
+    permissible_values:
+      NOT_STARTED: 尚未执行
+      EXECUTING: 执行中
+      SUCCEEDED: 执行成功
+      FAILED: 执行失败
+      NOT_EXECUTED: 未执行
+
+  SOPStatus:
+    description: SOP 治理状态
+    permissible_values:
+      DRAFT: 草稿
+      IN_REVIEW: 审核中
+      REJECTED: 已驳回
+      PUBLISHED: 已发布
+      DEPRECATED: 已废弃
+
+  ExperienceStatus:
+    description: 专家经验卡治理状态
+    permissible_values:
+      DRAFT: 草稿
+      EXPERT_CONFIRMED: 专家已确认
+      IN_REVIEW: 审核中
+      PUBLISHED: 已发布
+      DEPRECATED: 已废弃
+
+  GapStatus:
+    description: 知识缺口的治理状态
+    permissible_values:
+      OPEN: 待处理
+      ACKNOWLEDGED: 已确认
+      RESOLVED: 已解决
+      REOPENED: 重新打开
+
+  FindingStatus:
+    description: 巡检发现的状态
+    permissible_values:
+      OPEN: 待处理
+      IN_PROGRESS: 处理中
+      CLOSED: 已关闭
+
+  CommandMode:
+    description: 事件主干三种运行模式
+    permissible_values:
+      ADVICE: 生成处置建议
+      DISPATCH_DRAFT: 生成派单草稿
+      CLOSURE_SUMMARY: 生成关闭摘要
+
+  DefinitionStatus:
+    description: 运营口径 / 定义的发布状态
+    permissible_values:
+      DRAFT: 草稿
+      PUBLISHED: 已发布
+      DEPRECATED: 已废弃
+
+# ============ 类别 ============
+
+classes:
+  # ---------- 组织与场地 ----------
+
+  Venue:
+    description: 租户内具有独立运营边界的场地。所有业务事实都在场地范围内生效
+    annotations:
+      owner: 产品平台
+      source_table: venues
+    attributes:
+      venue_id:
+        key: true
+        description: 场地唯一编号
+        range: string
+      name:
+        description: 场地名称
+        range: string
+      status:
+        description: 场地状态
+        range: string
+    slots:
+      - hasZone
+      - hasUser
+
+  Zone:
+    description: 场地内的运营区域，具有容量阈值
+    annotations:
+      owner: 景区运营
+      source_table: 静态配置（scenic.operations._ZONES，暂无独立表）
+    attributes:
+      zone_id:
+        key: true
+        description: 区域编号
+        range: string
+      name:
+        description: 区域名称
+        range: string
+      capacity:
+        description: 区域容量阈值
+        range: integer
+    slots:
+      - inVenue
+
+  User:
+    description: 通过认证并与企业身份绑定的用户账号
+    annotations:
+      owner: 用户与权限
+      source_table: users
+    attributes:
+      user_id:
+        key: true
+        description: 用户唯一编号
+        range: string
+      display_name:
+        description: 显示名称
+        range: string
+      role:
+        description: 角色（admin、manager、operator 等）
+        range: string
+      department:
+        description: 部门
+        range: string
+      job_title:
+        description: 岗位
+        range: string
+      status:
+        description: 账号状态
+        range: string
+    slots:
+      - inVenue
+
+  # ---------- 事件响应环 ----------
+
+  MonitoringSignal:
+    description: 监测信号。来自设备、客流、天气或现场观察的原始观测，高频、无责任人
+    annotations:
+      owner: 景区运营
+      source_table: scenic_monitoring_signals
+    attributes:
+      signal_id:
+        key: true
+        range: string
+      signal_type:
+        description: 信号类型
+        range: string
+      source_type:
+        description: 来源类型：WEATHER / DEVICE / CROWD / LOCATION / OBSERVATION
+        range: string
+      source_key:
+        description: 来源键
+        range: string
+      simulated_at:
+        range: decimal
+      recorded_at:
+        range: decimal
+    slots:
+      - inVenue
+      - observedInZone
+      - producesAlert
+
+  SituationAlert:
+    description: 态势告警。规则判定信号越过阈值后的风险状态，可恢复也可升级为事件
+    annotations:
+      owner: 景区运营
+      source_table: scenic_situation_alerts
+    attributes:
+      alert_id:
+        key: true
+        range: string
+      business_id:
+        description: 告警业务编号
+        range: string
+      rule_code:
+        description: 触发规则代码
+        range: string
+      severity:
+        range: Severity
+      status:
+        range: AlertStatus
+      title:
+        range: string
+      created_at:
+        range: decimal
+      updated_at:
+        range: decimal
+      recovered_at:
+        range: decimal
+    slots:
+      - inVenue
+      - observedInZone
+      - firstSignal
+      - latestSignal
+      - convertedToIncident
+      - governedBy
+
+  Incident:
+    description: 运营事件。已进入组织责任链、必须有人负责和授权关闭的业务事务
+    annotations:
+      owner: 事件领域
+      source_table: scenic_incidents
+    attributes:
+      incident_id:
+        key: true
+        range: string
+      event_id:
+        description: 正式事件身份（跨对象关联锚点）
+        range: string
+      lifecycle:
+        range: IncidentLifecycle
+      priority:
+        range: Severity
+      title:
+        range: string
+      conversion_reason:
+        range: string
+      converted_by:
+        range: string
+      resolved_at:
+        range: decimal
+      closed_at:
+        range: decimal
+      created_at:
+        range: decimal
+      updated_at:
+        range: decimal
+    slots:
+      - inVenue
+      - convertedFromAlert
+      - hasEvidence
+      - hasAdviceRun
+      - hasTask
+      - repairTask
+      - diversionTask
+      - hasApproval
+      - hasReceipt
+      - hasKnowledgeHit
+      - hasFinding
+      - hasActivity
+
+  EventEvidence:
+    description: 现场证据。现场员工提交的文字、图片或附件，作为研判与关闭的事实依据
+    annotations:
+      owner: 事件领域
+      source_table: scenic_event_evidence
+    attributes:
+      evidence_id:
+        key: true
+        range: string
+      evidence_type:
+        range: string
+      submitted_by:
+        range: string
+      simulated_at:
+        range: decimal
+      recorded_at:
+        range: decimal
+    slots:
+      - evidenceOfIncident
+      - submittedBy
+
+  AdviceRun:
+    description: 建议运行。一次有状态、可恢复、可被替代的业务运行（落库于 scenic_commands）
+    annotations:
+      owner: Agent 运行时
+      source_table: scenic_commands（command_type = GENERATE_ADVICE / DRAFT_DISPATCH / SUMMARIZE_CLOSURE）
+    attributes:
+      run_id:
+        key: true
+        range: string
+      mode:
+        range: CommandMode
+      step:
+        description: 运行步骤（幂等键第二段）
+        range: string
+      attempt:
+        description: 尝试序号（幂等键第三段）
+        range: integer
+      state:
+        range: AdviceState
+      evidence_status:
+        description: 建议的证据状态（仅 READY / SUPERSEDED 运行有）
+        range: EvidenceStatus
+      citation_count:
+        description: 建议引用数量
+        range: integer
+      created_at:
+        range: decimal
+      updated_at:
+        range: decimal
+    slots:
+      - inVenue
+      - adviceRunForIncident
+      - hasDecision
+
+  AdviceDecision:
+    description: 人对建议的决定及其留痕。来自事件活动（EVENT_ACTIVITIES）
+    annotations:
+      owner: 事件领域
+      source_table: event_activities（activity_type = ADVICE_DECIDED / ADVICE_SUPERSEDED / ADVICE_DECISION_CORRECTED）
+    attributes:
+      decision_id:
+        key: true
+        range: string
+      decision:
+        range: DecisionType
+      reason_code:
+        range: ReasonCode
+      reason_text:
+        range: string
+      decided_by:
+        range: string
+      decided_at:
+        range: decimal
+    slots:
+      - decisionOfAdviceRun
+      - decisionByUser
+
+  Task:
+    description: 处置任务。现场动作的事实对象，状态包括依赖、执行与结果
+    annotations:
+      owner: 事件领域
+      source_table: tasks
+    attributes:
+      task_id:
+        key: true
+        range: string
+      business_id:
+        range: string
+      description:
+        range: string
+      status:
+        range: TaskStatus
+      assigned_user_id:
+        range: string
+      created_at:
+        range: decimal
+      completed_at:
+        range: decimal
+    slots:
+      - inVenue
+      - taskForIncident
+      - dependsOn
+      - assignedTo
+      - hasApproval
+
+  Approval:
+    description: 高风险动作的人工审批。审批挂起的是动作，不是整条流程
+    annotations:
+      owner: 受控动作
+      source_table: approval_requests
+    attributes:
+      approval_id:
+        key: true
+        range: string
+      business_id:
+        range: string
+      tool_name:
+        range: string
+      status:
+        range: ApprovalStatus
+      execution_status:
+        range: ExecutionStatus
+      requested_by:
+        range: string
+      requested_at:
+        range: decimal
+      reviewed_by:
+        range: string
+      reviewed_at:
+        range: decimal
+    slots:
+      - approvalForIncident
+      - approvalForTask
+
+  NotificationReceipt:
+    description: 通知与回执。送达、确认、回执是三个独立事实
+    annotations:
+      owner: 通知与渠道
+      source_table: scenic_notification_receipts
+    attributes:
+      receipt_id:
+        key: true
+        range: string
+      status:
+        range: string
+      delivered_at:
+        range: decimal
+      acknowledged_at:
+        range: decimal
+      receipt_at:
+        range: decimal
+    slots:
+      - receiptForIncident
+      - receiptForTask
+
+  EventActivity:
+    description: 事件活动。事件卷宗里的时间线事实（状态迁移、决定、回执、审计）
+    annotations:
+      owner: 事件领域
+      source_table: event_activities
+    attributes:
+      activity_id:
+        key: true
+        range: string
+      activity_type:
+        range: string
+      created_by:
+        range: string
+      created_at:
+        range: decimal
+    slots:
+      - activityOfIncident
+
+  Finding:
+    description: 巡检发现。Watcher 产出的可分派、可处理、可关闭的治理对象
+    annotations:
+      owner: 巡检与治理
+      source_table: watcher_findings
+    attributes:
+      finding_id:
+        key: true
+        range: string
+      finding_type:
+        range: string
+      severity:
+        range: Severity
+      title:
+        range: string
+      status:
+        range: FindingStatus
+      created_at:
+        range: decimal
+      closed_at:
+        range: decimal
+    slots:
+      - findingForIncident
+
+  ModelCall:
+    description: 模型调用证据。结果要能证明它确实经过真实调用
+    annotations:
+      owner: Agent 运行时
+      source_table: llm_call_logs
+    attributes:
+      call_id:
+        key: true
+        range: string
+      agent_name:
+        range: string
+      model_name:
+        range: string
+      status:
+        range: string
+      is_mock:
+        range: boolean
+      latency_seconds:
+        range: decimal
+      total_tokens:
+        range: integer
+      created_at:
+        range: decimal
+
+  # ---------- 经验传承环 ----------
+
+  KnowledgeHit:
+    description: 知识命中。处置过程中检索并已核验的知识依据，关联知识版本
+    annotations:
+      owner: 知识治理
+      source_table: scenic_knowledge_hits
+    attributes:
+      hit_id:
+        key: true
+        range: string
+      query_text:
+        range: string
+      source_type:
+        range: string
+      source_id:
+        range: string
+      source_version:
+        range: string
+      score:
+        range: decimal
+      recorded_at:
+        range: decimal
+    slots:
+      - hitForIncident
+      - hitReferencesSOP
+
+  SOP:
+    description: 标准作业程序。组织正式发布的操作规程，是处置依据中等级最高的知识资产
+    annotations:
+      owner: 知识治理
+      source_table: sop_documents
+    attributes:
+      sop_id:
+        key: true
+        range: string
+      category:
+        range: string
+      title:
+        range: string
+      content_status:
+        range: string
+      version:
+        range: string
+      status:
+        range: SOPStatus
+      published_at:
+        range: decimal
+      created_at:
+        range: decimal
+    slots:
+      - inVenue
+      - hasSOPVersion
+
+  SOPVersion:
+    description: SOP 的不可变版本记录
+    annotations:
+      owner: 知识治理
+      source_table: sop_versions
+    attributes:
+      sop_version_id:
+        key: true
+        range: string
+      version:
+        range: string
+      status:
+        range: string
+      change_note:
+        range: string
+      created_at:
+        range: decimal
+    slots:
+      - sopVersionOf
+
+  KnowledgeGap:
+    description: 知识缺口。检索完成但没有核实命中的确定性事实，不是模型失败
+    annotations:
+      owner: 知识治理
+      source_table: scenic_knowledge_gap_annotations
+    attributes:
+      gap_id:
+        key: true
+        range: string
+      normalized_query:
+        range: string
+      status:
+        range: GapStatus
+      resolution_type:
+        range: string
+      resolution_note:
+        range: string
+    slots:
+      - gapInTopic
+
+  KnowledgeTopic:
+    description: 知识缺口主题。由业务负责人确认、可合并可拆分
+    annotations:
+      owner: 知识治理
+      source_table: scenic_knowledge_gap_topics
+    attributes:
+      topic_id:
+        key: true
+        range: string
+      name:
+        range: string
+      status:
+        range: string
+    slots:
+      - topicHasGap
+
+  ExpertProfile:
+    description: 专家档案。经验贡献者的授权、岗位与专长
+    annotations:
+      owner: 知识治理
+      source_table: expert_profiles
+    attributes:
+      expert_id:
+        key: true
+        range: string
+      display_name:
+        range: string
+      job_title:
+        range: string
+      department:
+        range: string
+      years_experience:
+        range: integer
+      authorization_status:
+        range: string
+      status:
+        range: string
+    slots:
+      - inVenue
+
+  ExperienceInterview:
+    description: 专家访谈。业务对象而不是聊天窗口，回答从第一轮就持久化
+    annotations:
+      owner: 知识治理
+      source_table: experience_interviews
+    attributes:
+      interview_id:
+        key: true
+        range: string
+      title:
+        range: string
+      status:
+        range: string
+      completed_at:
+        range: decimal
+      created_at:
+        range: decimal
+    slots:
+      - interviewWithExpert
+
+  ExperienceCard:
+    description: 经验卡。专家经验经逐条确认、审核、授权发布的组织资产
+    annotations:
+      owner: 知识治理
+      source_table: experience_cards
+    attributes:
+      card_id:
+        key: true
+        range: string
+      title:
+        range: string
+      status:
+        range: ExperienceStatus
+      current_version:
+        range: integer
+      published_version:
+        range: integer
+      index_status:
+        range: string
+      created_at:
+        range: decimal
+    slots:
+      - cardFromInterview
+      - cardFromIncident
+      - cardByExpert
+      - hasExperienceVersion
+      - hasUsage
+
+  ExperienceVersion:
+    description: 经验卡的不可变版本快照
+    annotations:
+      owner: 知识治理
+      source_table: experience_card_versions
+    attributes:
+      card_version_id:
+        key: true
+        range: string
+      version_number:
+        range: integer
+      change_note:
+        range: string
+      created_at:
+        range: decimal
+    slots:
+      - experienceVersionOf
+
+  ExperienceUsage:
+    description: 经验使用记录。被引用之后闭环才真正开始
+    annotations:
+      owner: 知识治理
+      source_table: experience_usage_logs
+    attributes:
+      usage_id:
+        key: true
+        range: string
+      usage_type:
+        range: string
+      created_at:
+        range: decimal
+    slots:
+      - usageOfCard
+
+  Definition:
+    description: 运营口径 / 定义。阈值、分级与规则的值、负责人、版本与生效日期
+    annotations:
+      owner: 业务定义负责人
+      source_table: ontology/definitions.yaml
+    attributes:
+      definition_id:
+        key: true
+        range: string
+      name:
+        range: string
+      definition:
+        range: string
+      value:
+        range: string
+      unit:
+        range: string
+      rule_code:
+        range: string
+      owner:
+        range: string
+      status:
+        range: DefinitionStatus
+      version:
+        range: string
+      effective_from:
+        range: string
+      change_note:
+        range: string
+      source:
+        range: string
+
+# ============ 关系（slots） ============
+
+slots:
+  # 归属
+  governedBy:
+    description: 该对象由哪条业务口径 / 定义治理
+    range: Definition
+  inVenue:
+    description: 对象归属的场地
+    range: Venue
+  hasZone:
+    description: 场地包含的区域
+    range: Zone
+    multivalued: true
+    annotations: {inverse: inVenue}
+  hasUser:
+    description: 场地内的用户
+    range: User
+    multivalued: true
+    annotations: {inverse: inVenue}
+  observedInZone:
+    description: 信号或告警发生在哪个区域
+    range: Zone
+
+  # 事件响应链
+  producesAlert:
+    description: 信号触发或更新了哪条告警
+    range: SituationAlert
+    multivalued: true
+  firstSignal:
+    description: 告警的第一条信号
+    range: MonitoringSignal
+  latestSignal:
+    description: 告警的最新一条信号
+    range: MonitoringSignal
+  convertedToIncident:
+    description: 告警升级成的运营事件
+    range: Incident
+    annotations: {inverse: convertedFromAlert}
+  convertedFromAlert:
+    description: 运营事件来源告警
+    range: SituationAlert
+    multivalued: true
+    annotations: {inverse: convertedToIncident}
+  hasEvidence:
+    description: 事件关联的现场证据
+    range: EventEvidence
+    multivalued: true
+    annotations: {inverse: evidenceOfIncident}
+  evidenceOfIncident:
+    description: 证据所属的事件
+    range: Incident
+    annotations: {inverse: hasEvidence}
+  submittedBy:
+    description: 证据提交人
+    range: User
+  hasAdviceRun:
+    description: 事件关联的建议运行
+    range: AdviceRun
+    multivalued: true
+    annotations: {inverse: adviceRunForIncident}
+  adviceRunForIncident:
+    description: 建议运行对应的事件
+    range: Incident
+    annotations: {inverse: hasAdviceRun}
+  hasDecision:
+    description: 建议运行上的人的决定
+    range: AdviceDecision
+    multivalued: true
+    annotations: {inverse: decisionOfAdviceRun}
+  decisionOfAdviceRun:
+    description: 决定所属的建议运行
+    range: AdviceRun
+    annotations: {inverse: hasDecision}
+  decisionByUser:
+    description: 做出决定的用户
+    range: User
+  hasTask:
+    description: 事件关联的处置任务
+    range: Task
+    multivalued: true
+    annotations: {inverse: taskForIncident}
+  taskForIncident:
+    description: 任务所属的事件
+    range: Incident
+    annotations: {inverse: hasTask}
+  repairTask:
+    description: 事件的检修 / 修复任务
+    range: Task
+  diversionTask:
+    description: 事件的客流分流任务
+    range: Task
+  dependsOn:
+    description: 任务依赖的前置任务
+    range: Task
+    multivalued: true
+  assignedTo:
+    description: 任务负责人
+    range: User
+  hasApproval:
+    description: 事件或任务关联的高风险审批
+    range: Approval
+    multivalued: true
+  approvalForIncident:
+    description: 审批对应的事件
+    range: Incident
+  approvalForTask:
+    description: 审批对应的任务
+    range: Task
+  hasReceipt:
+    description: 事件关联的通知回执
+    range: NotificationReceipt
+    multivalued: true
+  receiptForIncident:
+    description: 回执对应的事件
+    range: Incident
+  receiptForTask:
+    description: 回执对应的任务
+    range: Task
+  hasKnowledgeHit:
+    description: 事件处置中使用的知识命中
+    range: KnowledgeHit
+    multivalued: true
+    annotations: {inverse: hitForIncident}
+  hitForIncident:
+    description: 知识命中对应的事件
+    range: Incident
+    annotations: {inverse: hasKnowledgeHit}
+  hitReferencesSOP:
+    description: 知识命中引用的 SOP
+    range: SOP
+  hasFinding:
+    description: 事件关联的巡检发现
+    range: Finding
+    multivalued: true
+  findingForIncident:
+    description: 巡检发现对应的事件
+    range: Incident
+  hasActivity:
+    description: 事件的活动时间线
+    range: EventActivity
+    multivalued: true
+  activityOfIncident:
+    description: 活动所属的事件
+    range: Incident
+
+  # 经验传承链
+  hasSOPVersion:
+    description: SOP 的版本历史
+    range: SOPVersion
+    multivalued: true
+    annotations: {inverse: sopVersionOf}
+  sopVersionOf:
+    description: 版本所属的 SOP
+    range: SOP
+    annotations: {inverse: hasSOPVersion}
+  gapInTopic:
+    description: 缺口归入的主题
+    range: KnowledgeTopic
+  topicHasGap:
+    description: 主题包含的缺口
+    range: KnowledgeGap
+    multivalued: true
+  interviewWithExpert:
+    description: 访谈的专家
+    range: ExpertProfile
+  cardFromInterview:
+    description: 经验卡来源访谈
+    range: ExperienceInterview
+  cardFromIncident:
+    description: 经验卡来源事件
+    range: Incident
+  cardByExpert:
+    description: 经验卡的贡献专家
+    range: ExpertProfile
+  hasExperienceVersion:
+    description: 经验卡的版本快照
+    range: ExperienceVersion
+    multivalued: true
+    annotations: {inverse: experienceVersionOf}
+  experienceVersionOf:
+    description: 版本快照所属的经验卡
+    range: ExperienceCard
+    annotations: {inverse: hasExperienceVersion}
+  hasUsage:
+    description: 经验卡的使用记录
+    range: ExperienceUsage
+    multivalued: true
+  usageOfCard:
+    description: 使用记录对应的经验卡
+    range: ExperienceCard

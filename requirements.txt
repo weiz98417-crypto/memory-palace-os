@@ -62,3 +62,9 @@ pytest-asyncio>=0.23.0
 pytest-cov>=4.1.0
 pytest-mock>=3.12.0
 requests-mock>=1.12.0
+
+# Business ontology: derived RDF graph (Oxigraph), SHACL validation and read-only MCP server
+pyoxigraph>=0.5.0
+mcp>=1.30.0,<2.0.0
+pyshacl>=0.40.2
+rdflib>=7.6.0

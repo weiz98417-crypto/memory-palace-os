@@ -19,6 +19,7 @@ from loguru import logger
 from src.memory_palace.skills import get_skill_by_name
 from src.memory_palace.core.business_ids import build_business_id
 from src.memory_palace.core.container import AppContainer, container as _default_container
+from src.memory_palace.ontology.definitions import definition_value_set
 from src.memory_palace.core.event_activities import append_event_activity
 from src.memory_palace.core.experience_usage import (
     ExperienceUsageContext,
@@ -281,7 +282,7 @@ class Orchestrator:
         )
 
         # 4. 更新 SLA 记录
-        if route_result.get("priority") in ["P0", "P1"]:
+        if str(route_result.get("priority") or "").upper() in definition_value_set("DEF-CRITICAL-PRIORITY-LEVELS"):
             await self._update_sla_response(msg_id)
 
         logger.info(
@@ -371,6 +372,42 @@ class Orchestrator:
         context_trigger_data = None
 
         try:
+            # ================================================================
+            # 阶段 -1: 本体语义问答优先
+            # 概念 / 口径 / 当前状态类问题直接由业务本体语义层回答（带概念、口径版本
+            # 与数据截至时间），不经过自由文本猜测；未命中才进入 ContextTrigger/Router。
+            # ================================================================
+            try:
+                from ..ontology.qa import answer_ontology_question
+
+                ontology_llm = getattr(self.container, "llm_client", None)
+                ontology_answer = await answer_ontology_question(
+                    self.container.db_client,
+                    raw_text,
+                    venue_id=venue_id,
+                    llm_client=ontology_llm,
+                    trace_id=trace_id,
+                )
+            except Exception as exc:
+                logger.warning(f"[Trace-{trace_id}] 本体问答跳过: {exc}")
+                ontology_answer = None
+            if ontology_answer is not None:
+                return {
+                    "status": "responded",
+                    "intent": "ontology_query",
+                    "severity": "P4",
+                    "priority": "P4",
+                    "target_agent": None,
+                    "reply_text": ontology_answer["answer"],
+                    "ontology_answer": ontology_answer,
+                    "from_user": payload.get("from_user", "unknown"),
+                    "content": raw_text,
+                    "trace_id": trace_id,
+                    "venue_id": venue_id,
+                    "session_id": session_id,
+                    "agent_trace": agent_trace,
+                }
+
             # ================================================================
             # Demo: demo_todo_decompose msg_type bypass
             # 必须在 ContextTrigger 之前，防止被拦截路由到 Commander
@@ -585,6 +622,7 @@ class Orchestrator:
             "incident_report": "commander",      # 突发事件 → 指挥官
             "emergency_dispatch": "commander",   # 紧急调度 → 指挥官
             "emergency_advice": "memory_ops",    # 应急经验检索 → 记忆专家
+            "ontology_query": "ontology_qa",     # 本体/口径/状态问答 → 本体语义层
             "other": "memory_ops",               # 日常咨询 → 确权知识检索
         }
         return intent_agent_map.get(intent)

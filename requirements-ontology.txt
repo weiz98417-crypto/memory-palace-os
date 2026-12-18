@@ -1,0 +1,12 @@
+# Business ontology semantic layer extras (optional feature):
+# - pyoxigraph: in-process SPARQL store for tests / CLI audit without Oxigraph server
+# - mcp: read-only MCP server exposing the business ontology
+# - pyshacl + rdflib: SHACL validation of exported facts against ontology-derived shapes
+# Install on top of requirements.lock (or requirements.txt) - pinned to avoid
+# upgrading the main runtime stack.
+pyoxigraph==0.5.14
+mcp==1.30.0
+httpx-sse==0.4.3
+sse-starlette==4.0.1
+pyshacl==0.40.2
+rdflib==7.6.0

@@ -1,0 +1,26 @@
+# Tasks
+
+- [x] `ontology/scenic.yaml`：双环业务本体（25 类 / 48 关系 / 15 枚举）
+- [x] `ontology/mapping.yaml`：对象到 PostgreSQL 表的映射
+- [x] `src/memory_palace/ontology/schema.py`：概念加载、检索、邻居、结构校验
+- [x] `src/memory_palace/ontology/exporter.py`：运行事实 → Turtle（含结构化三元组）
+- [x] `src/memory_palace/ontology/store.py`：Oxigraph HTTP + 进程内 pyoxigraph store
+- [x] `src/memory_palace/ontology/integrity.py` + `ontology/queries/invariants/*.rq`：SPARQL 不变量审计
+- [x] `src/memory_palace/ontology/graph.py`：事件证据链关系子图
+- [x] `src/memory_palace/ontology/mcp_server.py`：只读 MCP server
+- [x] `scripts/export_ontology.py`：CLI 导出 + 审计
+- [x] `scripts/ontology_mcp_server.py`：MCP 启动入口
+- [x] `api/v1/endpoints/ontology.py` + router 注册：概念 / 事件图 / 审计接口
+- [x] `deploy/docker-compose.yml`：`oxigraph` 服务（`--profile ontology`）
+- [x] `requirements-ontology.txt` + Dockerfile：可选依赖安装
+- [x] 单测 / 集成测试 / API 测试
+- [x] 文档：`docs/architecture/ontology-semantic-layer.md`、README 链接
+- [x] 口径/定义注册表：`ontology/definitions.yaml` + `definitions.py` + 运行时引用 + API/MCP
+- [x] 确认时重核：ADOPT 事实快照校验（`advice_freshness.py`）、审批快照复核（`approval_freshness.py`）+ as_of
+- [x] 本体问答：`ontology/qa.py` + Orchestrator 阶段 -1 + `ontology_qa` skill + `POST /api/v1/ontology/ask`
+- [x] 本体进入处理链路：阈值/振动/紧急优先级定义驱动规则
+- [x] 形式化约束 A1：从 `scenic.yaml` 生成 SHACL shapes + pySHACL 校验（+ 运行时等价 SPARQL 引擎，与 pySHACL 违规集合一致性测试；导出键属性、只对 SOP 命中建 `hitReferencesSOP`），接入审计 / CLI / MCP / API
+- [x] 映射对账 A2：`mapping.py` 静态校验 + 数据库表列对账；修正 `mapping.yaml` 漂移；问答区域客流复用 `_ZONE_CAPACITY_DEFINITIONS` 口径映射
+- [x] 本体版本治理 B：`scenic.yaml` version + `CHANGELOG.yaml` + `versions/` 基线 + 语义化版本兼容检查；版本号进入导出图/审计/API/MCP/问答 grounding
+- [x] 动作规格本体化 C：`ontology/actions.yaml` + `actions.py` 声明式求值器；核心命令门禁（CONVERT_ALERT / ADD_EVIDENCE / DECIDE_ADVICE / CREATE_REPAIR_TASK / CREATE_DIVERSION_TASK / RESOLVE_INCIDENT / CLOSE_INCIDENT / APPROVE_REQUEST）改由本体规格驱动；API/MCP/问答暴露动作规格
+- [x] 开放域问答 D：`query_ir.py` 受本体约束查询 IR + `query_compiler.py` 白名单参数化 SQL + `nl_query.py` LLM→IR；模板优先/过滤线索让位；Orchestrator / API / `ontology_qa` skill 接入；非法/注入 IR 拒绝并回退

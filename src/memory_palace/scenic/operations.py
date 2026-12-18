@@ -15,6 +15,9 @@ from ..core.business_ids import build_business_id
 from ..core.event_activities import append_event_activity
 from ..core.passwords import hash_password
 from ..knowledge.reranking import rerank_candidates
+from ..ontology.actions import evaluate_action
+from ..ontology.definitions import definition_for_rule, definition_value
+from .advice_freshness import stale_reasons
 from .advice_sink import DatabaseAdviceSink
 from .adapters import MonitoringSignal, STORY
 from .guidance import build_next_actions, project_advice
@@ -26,6 +29,21 @@ class ScenicCommandConflict(RuntimeError):
 
 class ScenicPermissionDenied(RuntimeError):
     pass
+
+
+def _enforce_action(action_id: str, facts: dict[str, Any]) -> dict[str, Any]:
+    """Evaluate an ontology-declared action gate and raise on the first violation."""
+    result = evaluate_action(action_id, facts)
+    if result["ok"]:
+        return result
+    violation = result["violations"][0]
+    message = str(violation.get("message") or "")
+    error_type = violation.get("error_type")
+    if error_type == "value_error":
+        raise ValueError(message)
+    if error_type == "permission_denied":
+        raise ScenicPermissionDenied(message)
+    raise ScenicCommandConflict(message)
 
 
 @dataclass(frozen=True)
@@ -46,11 +64,28 @@ class Command:
 Publisher = Callable[[dict[str, Any]], Awaitable[None]]
 
 
+_ZONE_CAPACITY_DEFINITIONS = {
+    "east-gate": "DEF-ZONE-CAPACITY-EAST-GATE",
+    "vehicle-depot": "DEF-ZONE-CAPACITY-VEHICLE-DEPOT",
+    "mountain-road": "DEF-ZONE-CAPACITY-MOUNTAIN-ROAD",
+    "lake-zone": "DEF-ZONE-CAPACITY-LAKE-ZONE",
+}
+
+
+def _zone_capacity(zone_id: str) -> int | None:
+    value = definition_value(_ZONE_CAPACITY_DEFINITIONS.get(zone_id, ""), None)
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+# 区域容量阈值来自 ontology/definitions.yaml（唯一事实源）；坐标属于演示配置。
 _ZONES = (
-    {"id": "east-gate", "name": "东门集散区", "capacity": 1200, "x": 82, "y": 51},
-    {"id": "vehicle-depot", "name": "观光车场站", "capacity": 180, "x": 55, "y": 76},
-    {"id": "mountain-road", "name": "山地游线", "capacity": 650, "x": 37, "y": 36},
-    {"id": "lake-zone", "name": "镜湖游览区", "capacity": 900, "x": 62, "y": 25},
+    {"id": "east-gate", "name": "东门集散区", "capacity": _zone_capacity("east-gate"), "x": 82, "y": 51},
+    {"id": "vehicle-depot", "name": "观光车场站", "capacity": _zone_capacity("vehicle-depot"), "x": 55, "y": 76},
+    {"id": "mountain-road", "name": "山地游线", "capacity": _zone_capacity("mountain-road"), "x": 37, "y": 36},
+    {"id": "lake-zone", "name": "镜湖游览区", "capacity": _zone_capacity("lake-zone"), "x": 62, "y": 25},
 )
 
 _LIFECYCLE_ORDER = (
@@ -660,21 +695,32 @@ class ScenicAreaOperations:
         return result
 
     async def _command_convert_alert(self, actor, payload, idempotency_key):
-        self._require_roles(actor, "manager", "admin")
         alert_ids = [str(item) for item in payload.get("alert_ids") or []]
-        if not alert_ids:
-            raise ValueError("at least one alert_id is required")
-        placeholders = ",".join("?" for _ in alert_ids)
-        alerts = await self.database.fetch_all(
-            f"SELECT * FROM scenic_situation_alerts WHERE venue_id = ? AND id IN ({placeholders})",
-            (actor.venue_id, *alert_ids),
+        alerts: list[dict[str, Any]] = []
+        if alert_ids:
+            placeholders = ",".join("?" for _ in alert_ids)
+            rows = await self.database.fetch_all(
+                f"SELECT * FROM scenic_situation_alerts WHERE venue_id = ? AND id IN ({placeholders})",
+                (actor.venue_id, *alert_ids),
+            )
+            alerts = [dict(row) for row in rows or []]
+        _enforce_action(
+            "CONVERT_ALERT",
+            {
+                "actor": {"role": actor.role, "user_id": actor.user_id},
+                "payload": {"alert_count": len(alert_ids)},
+                "alert": {
+                    "unavailable_count": max(len(set(alert_ids)) - len(alerts), 0),
+                    "non_active_count": sum(
+                        1 for alert in alerts if alert.get("status") != "ACTIVE"
+                    ),
+                    "has_vehicle_fault": any(
+                        alert.get("rule_code") == "VEHICLE_12_RIGHT_REAR_WHEEL"
+                        for alert in alerts
+                    ),
+                },
+            },
         )
-        if len(alerts) != len(set(alert_ids)):
-            raise ScenicCommandConflict("one or more alerts are unavailable")
-        if any(alert["status"] != "ACTIVE" for alert in alerts):
-            raise ScenicCommandConflict("only active alerts can be converted")
-        if not any(alert["rule_code"] == "VEHICLE_12_RIGHT_REAR_WHEEL" for alert in alerts):
-            raise ScenicCommandConflict("the first incident requires the vehicle fault alert")
         already = next((alert.get("incident_id") for alert in alerts if alert.get("incident_id")), None)
         if already:
             row = await self.database.fetch_one(
@@ -783,26 +829,41 @@ class ScenicAreaOperations:
             float(await self._simulation_time(incident["venue_id"])),
         )
     async def _command_add_evidence(self, actor, payload, idempotency_key):
-        self._require_roles(actor, "operator", "manager", "admin")
-        incident = await self._incident(actor.venue_id, str(payload.get("incident_id") or ""))
-        if incident["lifecycle"] not in {"DETECTED", "TRIAGED"}:
-            raise ScenicCommandConflict("field evidence is only accepted during detection or triage")
+        incident = await self._find_incident(actor.venue_id, str(payload.get("incident_id") or ""))
         text_content = str(payload.get("text") or "").strip()
         attachment_id = str(payload.get("attachment_id") or "").strip() or None
-        if not text_content:
-            raise ValueError("field evidence text is required")
-        if attachment_id:
-            attachment = await self.database.fetch_one(
+        attachment = None
+        if incident is not None and attachment_id:
+            row = await self.database.fetch_one(
                 """
                 SELECT id, owner_user_id, scan_status FROM message_attachments
                 WHERE venue_id = ? AND id = ?
                 """,
                 (actor.venue_id, attachment_id),
             )
-            if not attachment or attachment["owner_user_id"] != actor.user_id:
-                raise ScenicCommandConflict("attachment is unavailable to the current employee")
-            if attachment["scan_status"] not in {"PASSED", "CLEAN"}:
-                raise ScenicCommandConflict("attachment has not passed the safety scan")
+            attachment = dict(row) if row is not None else None
+        _enforce_action(
+            "ADD_EVIDENCE",
+            {
+                "actor": {"role": actor.role, "user_id": actor.user_id},
+                "payload": {"has_text": bool(text_content)},
+                "incident": {
+                    "exists": incident is not None,
+                    "lifecycle": str(incident["lifecycle"]) if incident is not None else "",
+                },
+                "attachment": {
+                    "provided": bool(attachment_id),
+                    "available": bool(
+                        attachment is not None
+                        and attachment.get("owner_user_id") == actor.user_id
+                    ),
+                    "scan_passed": bool(
+                        attachment is not None
+                        and str(attachment.get("scan_status") or "") in {"PASSED", "CLEAN"}
+                    ),
+                },
+            },
+        )
         evidence_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{actor.venue_id}:{idempotency_key}:evidence"))
         simulated_at = float(await self._simulation_time(actor.venue_id))
         now = time.time()
@@ -1029,78 +1090,163 @@ class ScenicAreaOperations:
             result["missing_reason"] = missing_reason
         return result
 
-    async def _command_decide_advice(self, actor, payload, idempotency_key):
-        self._require_roles(actor, "manager", "admin")
-        incident_id = str(payload.get("incident_id") or "")
-        incident = await self._incident(actor.venue_id, incident_id)
-        activities = await self.database.fetch_all(
-            """
-            SELECT * FROM event_activities
-            WHERE venue_id = ? AND event_id = ?
-            ORDER BY created_at ASC, id ASC
-            """,
-            (actor.venue_id, incident["event_id"]),
+    async def _advice_facts_freshness(
+        self, venue_id: str, incident: dict, advice_run_id: str
+    ) -> dict:
+        """Recompute current facts and compare with the advice run's request snapshot."""
+        now = time.time()
+        evidence_rows = await self.database.fetch_all(
+            "SELECT id, recorded_at FROM scenic_event_evidence WHERE venue_id = ? AND incident_id = ?",
+            (venue_id, incident["incident_id"]),
         )
-        advice = project_advice(activities)
-        if not advice:
-            raise ScenicCommandConflict("no advice run is available for decision")
+        hit_rows = await self.database.fetch_all(
+            "SELECT vector_doc_id, recorded_at FROM scenic_knowledge_hits WHERE venue_id = ? AND incident_id = ?",
+            (venue_id, incident["incident_id"]),
+        )
+        evidence_ids = sorted(str(r["id"]) for r in evidence_rows or [])
+        hit_ids = sorted(str(r["vector_doc_id"]) for r in hit_rows or [])
+        timestamps = [float(incident.get("updated_at") or 0.0)]
+        timestamps += [float(r.get("recorded_at") or 0.0) for r in evidence_rows or []]
+        timestamps += [float(r.get("recorded_at") or 0.0) for r in hit_rows or []]
+        as_of = max([value for value in timestamps if value > 0], default=now)
+        result = {
+            "evidence_ids": evidence_ids,
+            "knowledge_hit_ids": hit_ids,
+            "priority": str(incident.get("priority") or ""),
+            "as_of": as_of,
+            "stale": [],
+        }
+        row = await self.database.fetch_one(
+            "SELECT request_json FROM scenic_commands WHERE venue_id = ? AND id = ?",
+            (venue_id, advice_run_id),
+        )
+        if not row or not row.get("request_json"):
+            return result
+        try:
+            request = json.loads(row["request_json"])
+        except (TypeError, ValueError):
+            return result
+
+        result["stale"] = stale_reasons(
+            request,
+            evidence_ids=evidence_ids,
+            hit_ids=hit_ids,
+            priority=result["priority"],
+        )
+        return result
+
+    async def _command_decide_advice(self, actor, payload, idempotency_key):
+        incident_id = str(payload.get("incident_id") or "")
+        incident = await self._find_incident(actor.venue_id, incident_id)
+        activities = []
+        advice = None
+        if incident is not None:
+            activities = await self.database.fetch_all(
+                """
+                SELECT * FROM event_activities
+                WHERE venue_id = ? AND event_id = ?
+                ORDER BY created_at ASC, id ASC
+                """,
+                (actor.venue_id, incident["event_id"]),
+            )
+            advice = project_advice(activities)
 
         advice_run_id = str(payload.get("advice_run_id") or "")
-        if not advice_run_id or advice_run_id != str(advice.get("run_id")):
-            raise ScenicCommandConflict("advice decision must reference the current advice run")
         decision = str(payload.get("decision") or "").strip().upper()
-        if decision not in advice.get("allowed_actions", []):
-            raise ScenicCommandConflict("advice decision is not allowed for the current advice state")
         expected_state = str(payload.get("expected_state") or "").strip().upper()
-        if expected_state and expected_state != str(advice.get("status")):
-            raise ScenicCommandConflict("advice state changed before the decision was recorded")
-
         reason_code = str(payload.get("reason_code") or "").strip().upper() or None
         reason_text = str(payload.get("reason_text") or "").strip() or None
-        if decision in {"IGNORE", "PROCEED_WITHOUT_WAITING"}:
-            if reason_code not in {"NO_BASIS", "NOT_APPLICABLE", "EVIDENCE_CONFLICT", "HUMAN_JUDGMENT", "OTHER"}:
-                raise ValueError("reason_code is required for ignore or proceed decisions")
-            if reason_code == "OTHER" and not reason_text:
-                raise ValueError("reason_text is required when reason_code is OTHER")
+        reason_required = decision in {"IGNORE", "PROCEED_WITHOUT_WAITING"}
+        allowed_reason_codes = {
+            "NO_BASIS",
+            "NOT_APPLICABLE",
+            "EVIDENCE_CONFLICT",
+            "HUMAN_JUDGMENT",
+            "OTHER",
+        }
+
+        # 确认时重核：采纳是对「建议 + 依据」的组织背书；如果生成建议后事实已变化
+        # （优先级、现场证据或知识命中集合不同），必须先重新生成建议，不能沿用旧结论。
+        facts = {"stale": [], "as_of": None}
+        if incident is not None and advice:
+            facts = await self._advice_facts_freshness(actor.venue_id, incident, advice_run_id)
+        durable_run = None
+        if self.advice_repository is not None and advice_run_id:
+            durable_run = await self.advice_repository.get(
+                venue_id=actor.venue_id, run_id=advice_run_id
+            )
+        _enforce_action(
+            "DECIDE_ADVICE",
+            {
+                "actor": {"role": actor.role, "user_id": actor.user_id},
+                "incident": {"exists": incident is not None},
+                "payload": {
+                    "decision": decision,
+                    "reason_required": reason_required,
+                    "reason_code_valid": reason_code in allowed_reason_codes,
+                    "reason_other": reason_required and reason_code == "OTHER",
+                    "reason_text_present": bool(reason_text),
+                },
+                "advice": {
+                    "exists": advice is not None,
+                    "run_id_matches": bool(
+                        advice
+                        and advice_run_id
+                        and advice_run_id == str(advice.get("run_id"))
+                    ),
+                    "decision_allowed": bool(
+                        advice and decision in advice.get("allowed_actions", [])
+                    ),
+                    "expected_state_matches": bool(
+                        advice
+                        and (
+                            not expected_state
+                            or expected_state == str(advice.get("status"))
+                        )
+                    ),
+                },
+                "facts": {
+                    "fresh": not facts.get("stale"),
+                    "stale_text": ", ".join(facts.get("stale") or []),
+                },
+                "durable_run": {
+                    "exists": durable_run is not None,
+                    "not_superseded": bool(
+                        durable_run is None or durable_run.state != "SUPERSEDED"
+                    ),
+                    "matches_advice_state": bool(
+                        durable_run is None
+                        or not advice
+                        or str(advice["status"]) == durable_run.state
+                    ),
+                },
+            },
+        )
 
         decided_at = time.time()
         supersedes_pending = decision == "PROCEED_WITHOUT_WAITING" and advice["status"] in {
             "PENDING",
             "RUNNING",
         }
-        durable_run = None
-        if self.advice_repository is not None:
-            durable_run = await self.advice_repository.get(
-                venue_id=actor.venue_id, run_id=advice_run_id
+        if durable_run is not None and supersedes_pending:
+            superseded = await self.advice_repository.transition(
+                venue_id=actor.venue_id,
+                run_id=advice_run_id,
+                expected=("PENDING", "RUNNING"),
+                new_state="SUPERSEDED",
+                response={
+                    "advice_run_id": advice_run_id,
+                    "incident_id": incident_id,
+                    "superseded_by": actor.user_id,
+                    "reason_code": reason_code,
+                    "reason_text": reason_text,
+                },
+                system_context="PROCEED_WITHOUT_WAITING",
             )
-            if durable_run is not None:
-                if durable_run.state == "SUPERSEDED":
-                    raise ScenicCommandConflict(
-                        "a superseded advice cannot be decided again"
-                    )
-                if str(advice["status"]) != durable_run.state:
-                    raise ScenicCommandConflict(
-                        "advice state changed before the decision was recorded"
-                    )
-                if supersedes_pending:
-                    superseded = await self.advice_repository.transition(
-                        venue_id=actor.venue_id,
-                        run_id=advice_run_id,
-                        expected=("PENDING", "RUNNING"),
-                        new_state="SUPERSEDED",
-                        response={
-                            "advice_run_id": advice_run_id,
-                            "incident_id": incident_id,
-                            "superseded_by": actor.user_id,
-                            "reason_code": reason_code,
-                            "reason_text": reason_text,
-                        },
-                        system_context="PROCEED_WITHOUT_WAITING",
-                    )
-                    if not superseded:
-                        raise ScenicCommandConflict(
-                            "advice run changed before it could be superseded"
-                        )
+            if not superseded:
+                raise ScenicCommandConflict(
+                    "advice run changed before it could be superseded"
+                )
         activity_type = "ADVICE_SUPERSEDED" if supersedes_pending else "ADVICE_DECIDED"
         activity_payload = {
             "decision": decision,
@@ -1112,6 +1258,8 @@ class ScenicAreaOperations:
             "system_context": "EVENT_CLOSED" if activity_type == "ADVICE_SUPERSEDED" and payload.get("system_context") == "EVENT_CLOSED" else None,
             "decided_by": actor.user_id,
             "decided_at": decided_at,
+            "facts_as_of": facts.get("as_of"),
+            "facts_stale": facts.get("stale") or None,
             "superseded_by": actor.user_id if supersedes_pending else None,
         }
         await append_event_activity(
@@ -1351,18 +1499,26 @@ class ScenicAreaOperations:
             "degradations": body.get("degradations") or [],
         }
     async def _command_create_repair_task(self, actor, payload, idempotency_key):
-        self._require_roles(actor, "manager", "admin")
-        incident = await self._incident(actor.venue_id, str(payload.get("incident_id") or ""))
-        if incident["lifecycle"] != "TRIAGED":
-            raise ScenicCommandConflict("repair task requires a TRIAGED incident")
-        remaining = self.permission_engine.cooldown_remaining(
-            "record_manager_decision", actor.venue_id
-        )
-        if remaining > 0:
-            raise ScenicCommandConflict(
-                "high-risk vehicle decision did not enter approval; "
-                f"retry after {math.ceil(remaining)}s"
+        incident = await self._find_incident(actor.venue_id, str(payload.get("incident_id") or ""))
+        remaining = float(
+            self.permission_engine.cooldown_remaining(
+                "record_manager_decision", actor.venue_id
             )
+        )
+        _enforce_action(
+            "CREATE_REPAIR_TASK",
+            {
+                "actor": {"role": actor.role, "user_id": actor.user_id},
+                "incident": {
+                    "exists": incident is not None,
+                    "lifecycle": str(incident["lifecycle"]) if incident is not None else "",
+                },
+                "permission": {
+                    "cooldown_remaining": remaining,
+                    "cooldown_retry_seconds": int(math.ceil(remaining)) if remaining > 0 else 0,
+                },
+            },
+        )
         dispatch_run = await self._run_dispatch_draft(actor, incident, idempotency_key)
         technician = await self._user(actor.venue_id, "chenyu")
         session_id = "scenic-session-chenyu"
@@ -1400,6 +1556,7 @@ class ScenicAreaOperations:
                 "idempotency_key": f"{idempotency_key}:vehicle-decision",
                 "trace_id": idempotency_key,
                 "evidence_snapshot": {
+                    "as_of": time.time(),
                     "event_business_id": (
                         await self.database.fetch_one(
                             "SELECT business_id FROM confirmed_events WHERE event_id = ?",
@@ -1448,20 +1605,29 @@ class ScenicAreaOperations:
         }
 
     async def _command_create_diversion_task(self, actor, payload, idempotency_key):
-        self._require_roles(actor, "manager", "admin")
-        incident = await self._incident(actor.venue_id, str(payload.get("incident_id") or ""))
-        if incident["lifecycle"] != "MITIGATING":
-            raise ScenicCommandConflict("diversion task requires an incident under mitigation")
-        alert = await self.database.fetch_one(
-            """
-            SELECT * FROM scenic_situation_alerts
-            WHERE venue_id = ? AND run_id = ? AND rule_code = 'EAST_GATE_CAPACITY'
-              AND status = 'ACTIVE'
-            """,
-            (actor.venue_id, incident["run_id"]),
+        incident = await self._find_incident(actor.venue_id, str(payload.get("incident_id") or ""))
+        alert = None
+        if incident is not None:
+            alert_row = await self.database.fetch_one(
+                """
+                SELECT * FROM scenic_situation_alerts
+                WHERE venue_id = ? AND run_id = ? AND rule_code = 'EAST_GATE_CAPACITY'
+                  AND status = 'ACTIVE'
+                """,
+                (actor.venue_id, incident["run_id"]),
+            )
+            alert = dict(alert_row) if alert_row is not None else None
+        _enforce_action(
+            "CREATE_DIVERSION_TASK",
+            {
+                "actor": {"role": actor.role, "user_id": actor.user_id},
+                "incident": {
+                    "exists": incident is not None,
+                    "lifecycle": str(incident["lifecycle"]) if incident is not None else "",
+                },
+                "alert": {"east_gate_active": alert is not None},
+            },
         )
-        if not alert:
-            raise ScenicCommandConflict("east gate crowd alert is not active")
         operator = await self._user(actor.venue_id, "liming")
         session_id = "scenic-session-liming"
         task = await self.task_graph.create_task(
@@ -1511,38 +1677,54 @@ class ScenicAreaOperations:
         return {"incident_id": incident["incident_id"], "lifecycle": incident["lifecycle"], "task": task.to_dict()}
 
     async def _command_resolve_incident(self, actor, payload, idempotency_key):
-        self._require_roles(actor, "manager", "admin")
-        incident = await self._incident(actor.venue_id, str(payload.get("incident_id") or ""))
-        if incident["lifecycle"] != "MITIGATING":
-            raise ScenicCommandConflict("incident must be MITIGATING before resolution")
-        tasks = await self.database.fetch_all(
-            "SELECT id, status FROM tasks WHERE venue_id = ? AND event_id = ?",
-            (actor.venue_id, incident["event_id"]),
+        incident = await self._find_incident(actor.venue_id, str(payload.get("incident_id") or ""))
+        tasks: list[dict[str, Any]] = []
+        approval = None
+        evidence = None
+        knowledge = None
+        active_alert = None
+        if incident is not None:
+            rows = await self.database.fetch_all(
+                "SELECT id, status FROM tasks WHERE venue_id = ? AND event_id = ?",
+                (actor.venue_id, incident["event_id"]),
+            )
+            tasks = [dict(row) for row in rows or []]
+            row = await self.database.fetch_one(
+                "SELECT status, execution_status FROM approval_requests WHERE venue_id = ? AND approval_id = ?",
+                (actor.venue_id, incident["decision_approval_id"]),
+            )
+            approval = dict(row) if row is not None else None
+            evidence = await self.database.fetch_one(
+                "SELECT id FROM scenic_event_evidence WHERE venue_id = ? AND incident_id = ? AND attachment_id IS NOT NULL",
+                (actor.venue_id, incident["incident_id"]),
+            )
+            knowledge = await self.database.fetch_one(
+                "SELECT id FROM scenic_knowledge_hits WHERE venue_id = ? AND incident_id = ? AND source_type = 'SOP'",
+                (actor.venue_id, incident["incident_id"]),
+            )
+            active_alert = await self.database.fetch_one(
+                "SELECT id FROM scenic_situation_alerts WHERE venue_id = ? AND incident_id = ? AND status = 'ACTIVE'",
+                (actor.venue_id, incident["incident_id"]),
+            )
+        _enforce_action(
+            "RESOLVE_INCIDENT",
+            {
+                "actor": {"role": actor.role, "user_id": actor.user_id},
+                "incident": {
+                    "exists": incident is not None,
+                    "lifecycle": str(incident["lifecycle"]) if incident is not None else "",
+                    "tasks_completed": len(tasks) >= 2
+                    and all(str(task.get("status") or "") == "DONE" for task in tasks),
+                    "decision_approval_succeeded": bool(
+                        approval is not None
+                        and approval.get("status") == "APPROVED"
+                        and approval.get("execution_status") == "SUCCEEDED"
+                    ),
+                    "evidence_and_sop_ready": bool(evidence is not None and knowledge is not None),
+                    "active_alert": active_alert is not None,
+                },
+            },
         )
-        if len(tasks) < 2 or any(task["status"] != "DONE" for task in tasks):
-            raise ScenicCommandConflict("all repair and diversion tasks must be completed")
-        approval = await self.database.fetch_one(
-            "SELECT status, execution_status FROM approval_requests WHERE venue_id = ? AND approval_id = ?",
-            (actor.venue_id, incident["decision_approval_id"]),
-        )
-        if not approval or approval["status"] != "APPROVED" or approval["execution_status"] != "SUCCEEDED":
-            raise ScenicCommandConflict("vehicle decision approval must succeed")
-        evidence = await self.database.fetch_one(
-            "SELECT id FROM scenic_event_evidence WHERE venue_id = ? AND incident_id = ? AND attachment_id IS NOT NULL",
-            (actor.venue_id, incident["incident_id"]),
-        )
-        knowledge = await self.database.fetch_one(
-            "SELECT id FROM scenic_knowledge_hits WHERE venue_id = ? AND incident_id = ? AND source_type = 'SOP'",
-            (actor.venue_id, incident["incident_id"]),
-        )
-        active_alert = await self.database.fetch_one(
-            "SELECT id FROM scenic_situation_alerts WHERE venue_id = ? AND incident_id = ? AND status = 'ACTIVE'",
-            (actor.venue_id, incident["incident_id"]),
-        )
-        if not evidence or not knowledge:
-            raise ScenicCommandConflict("field image evidence and a verified SOP hit are required")
-        if active_alert:
-            raise ScenicCommandConflict("linked situation alerts must recover before resolution")
         lifecycle = await self._transition(incident, "RESOLVED", "任务、审批、证据齐全且告警已恢复", actor.user_id)
         await self._audit(actor, "SCENIC_INCIDENT_RESOLVED", "scenic_incident", incident["incident_id"], idempotency_key)
         return {"incident_id": incident["incident_id"], "lifecycle": lifecycle}
@@ -1605,10 +1787,17 @@ class ScenicAreaOperations:
         if advice and advice.get("status") == "READY" and not advice.get("decision"):
             await append_event_activity(self.database, venue_id=actor.venue_id, event_id=incident["event_id"], activity_type="ADVICE_UNDECIDED_AT_CLOSURE", trace_id=str(advice.get("trace_id") or incident["incident_id"]), payload={"incident_id": incident["incident_id"], "advice_run_id": advice.get("run_id"), "state": "READY", "settlement": "UNDECIDED_AT_CLOSURE"}, idempotency_key=f"closure:{incident['incident_id']}:UNDECIDED_AT_CLOSURE")
     async def _command_close_incident(self, actor, payload, idempotency_key):
-        self._require_roles(actor, "manager", "admin")
-        incident = await self._incident(actor.venue_id, str(payload.get("incident_id") or ""))
-        if incident["lifecycle"] not in {"RESOLVED", "CLOSED"}:
-            raise ScenicCommandConflict("incident must be RESOLVED before it can be CLOSED")
+        incident = await self._find_incident(actor.venue_id, str(payload.get("incident_id") or ""))
+        _enforce_action(
+            "CLOSE_INCIDENT",
+            {
+                "actor": {"role": actor.role, "user_id": actor.user_id},
+                "incident": {
+                    "exists": incident is not None,
+                    "lifecycle": str(incident["lifecycle"]) if incident is not None else "",
+                },
+            },
+        )
         closure_run = await self._run_closure_summary(actor, incident, idempotency_key)
         await self._settle_advice_at_closure(actor, incident)
         vector_doc_id = f"evt_{incident['event_id']}"
@@ -1893,7 +2082,17 @@ class ScenicAreaOperations:
 
     async def _evaluate_rules(self, venue_id, run_id, signal_id, signal, simulated_at):
         if signal.source_type == "DEVICE" and signal.source_key == "vehicle-12":
+            definition = definition_for_rule("VEHICLE_12_RIGHT_REAR_WHEEL")
             active = signal.payload.get("status") == "FAULT"
+            vibration = signal.payload.get("vibration_mm_s")
+            threshold = signal.payload.get("threshold_mm_s")
+            if definition is not None and definition.get("value") is not None:
+                threshold = definition["value"]
+            if vibration is not None and threshold is not None:
+                try:
+                    active = float(vibration) > float(threshold)
+                except (TypeError, ValueError):
+                    pass
             await self._set_alert(
                 venue_id,
                 run_id,
@@ -1904,9 +2103,16 @@ class ScenicAreaOperations:
                 title="12 号观光车右后轮异常",
                 active=active,
                 simulated_at=simulated_at,
+                definition=definition,
             )
         if signal.source_type == "CROWD" and signal.zone_id == "east-gate":
-            active = int(signal.payload.get("people", 0)) > int(signal.payload.get("capacity_threshold", 1200))
+            definition = definition_for_rule("EAST_GATE_CAPACITY")
+            capacity_threshold = signal.payload.get("capacity_threshold")
+            if definition is not None and definition.get("value") is not None:
+                capacity_threshold = definition["value"]
+            if capacity_threshold is None:
+                return
+            active = int(signal.payload.get("people", 0)) > int(capacity_threshold)
             await self._set_alert(
                 venue_id,
                 run_id,
@@ -1917,6 +2123,7 @@ class ScenicAreaOperations:
                 title="东门客流超过容量阈值",
                 active=active,
                 simulated_at=simulated_at,
+                definition=definition,
             )
 
     async def _set_alert(
@@ -1931,11 +2138,18 @@ class ScenicAreaOperations:
         title,
         active,
         simulated_at,
+        definition=None,
     ):
         row = await self.database.fetch_one(
             "SELECT * FROM scenic_situation_alerts WHERE run_id = ? AND rule_code = ? AND source_key = ?",
             (run_id, rule_code, signal.source_key),
         )
+        details = dict(signal.payload)
+        if isinstance(definition, dict) and definition.get("id"):
+            details["definition_id"] = definition.get("id")
+            details["definition_version"] = definition.get("version")
+            details["definition_name"] = definition.get("name")
+        details_json = json.dumps(details, ensure_ascii=False, sort_keys=True)
         now = time.time()
         if row:
             new_status = "ACTIVE" if active else "RECOVERED"
@@ -1949,7 +2163,7 @@ class ScenicAreaOperations:
                 (
                     new_status,
                     signal_id,
-                    json.dumps(signal.payload, ensure_ascii=False, sort_keys=True),
+                    details_json,
                     now,
                     None if active else now,
                     row["id"],
@@ -1977,7 +2191,7 @@ class ScenicAreaOperations:
                     signal.zone_id,
                     signal.source_key,
                     title,
-                    json.dumps(signal.payload, ensure_ascii=False, sort_keys=True),
+                    details_json,
                     signal_id,
                     signal_id,
                     now,
@@ -2072,12 +2286,16 @@ class ScenicAreaOperations:
         incident = await self._incident(actor.venue_id, incident_id)
         return await self._incident_view(incident)
 
-    async def _incident(self, venue_id, incident_id):
+    async def _find_incident(self, venue_id, incident_id):
         row = await self.database.fetch_one(
             "SELECT * FROM scenic_incidents WHERE venue_id = ? AND incident_id = ?",
             (venue_id, incident_id),
         )
-        if not row:
+        return dict(row) if row is not None else None
+
+    async def _incident(self, venue_id, incident_id):
+        row = await self._find_incident(venue_id, incident_id)
+        if row is None:
             raise ScenicCommandConflict("scenic incident was not found")
         return row
 

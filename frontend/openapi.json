@@ -2368,6 +2368,21 @@
         "title": "MessageStatusResponse",
         "type": "object"
       },
+      "OntologyAskRequest": {
+        "properties": {
+          "question": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "title": "OntologyAskRequest",
+        "type": "object"
+      },
       "OptionalReviewRequest": {
         "properties": {
           "comment": {
@@ -11000,6 +11015,467 @@
         "tags": [
           "API v1",
           "messages"
+        ]
+      }
+    },
+    "/api/v1/ontology/actions": {
+      "get": {
+        "description": "List ontology-declared business actions with roles, preconditions and effects.",
+        "operationId": "list_ontology_actions_api_v1_ontology_actions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Ontology Actions Api V1 Ontology Actions Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Ontology Actions",
+        "tags": [
+          "API v1",
+          "ontology"
+        ]
+      }
+    },
+    "/api/v1/ontology/actions/{action_id}": {
+      "get": {
+        "description": "Return one ontology action specification (roles, preconditions, effects).",
+        "operationId": "get_ontology_action_api_v1_ontology_actions__action_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Ontology Action Api V1 Ontology Actions  Action Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Ontology Action",
+        "tags": [
+          "API v1",
+          "ontology"
+        ]
+      }
+    },
+    "/api/v1/ontology/ask": {
+      "post": {
+        "description": "Answer a concept / definition / current-state question from the ontology layer.",
+        "operationId": "ask_ontology_api_v1_ontology_ask_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OntologyAskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Ask Ontology Api V1 Ontology Ask Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ask Ontology",
+        "tags": [
+          "API v1",
+          "ontology"
+        ]
+      }
+    },
+    "/api/v1/ontology/audit": {
+      "get": {
+        "description": "Run the ontology invariant audit over the current venue's facts.",
+        "operationId": "get_ontology_audit_api_v1_ontology_audit_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Ontology Audit Api V1 Ontology Audit Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Ontology Audit",
+        "tags": [
+          "API v1",
+          "ontology"
+        ]
+      }
+    },
+    "/api/v1/ontology/concepts": {
+      "get": {
+        "description": "List or search the business ontology concepts (classes and enums).",
+        "operationId": "list_ontology_concepts_api_v1_ontology_concepts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 120,
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Ontology Concepts Api V1 Ontology Concepts Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Ontology Concepts",
+        "tags": [
+          "API v1",
+          "ontology"
+        ]
+      }
+    },
+    "/api/v1/ontology/concepts/{name}": {
+      "get": {
+        "description": "Return one concept with attributes, outgoing and incoming relations.",
+        "operationId": "get_ontology_concept_api_v1_ontology_concepts__name__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Ontology Concept Api V1 Ontology Concepts  Name  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Ontology Concept",
+        "tags": [
+          "API v1",
+          "ontology"
+        ]
+      }
+    },
+    "/api/v1/ontology/definitions": {
+      "get": {
+        "description": "List versioned operational definitions (口径/定义).",
+        "operationId": "list_ontology_definitions_api_v1_ontology_definitions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "rule_code",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 80,
+              "title": "Rule Code",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": "PUBLISHED",
+              "maxLength": 20,
+              "title": "Status",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Ontology Definitions Api V1 Ontology Definitions Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Ontology Definitions",
+        "tags": [
+          "API v1",
+          "ontology"
+        ]
+      }
+    },
+    "/api/v1/ontology/definitions/{definition_id}": {
+      "get": {
+        "description": "Return one definition including owner, status, version and effective date.",
+        "operationId": "get_ontology_definition_api_v1_ontology_definitions__definition_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "definition_id",
+            "required": true,
+            "schema": {
+              "title": "Definition Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Ontology Definition Api V1 Ontology Definitions  Definition Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Ontology Definition",
+        "tags": [
+          "API v1",
+          "ontology"
+        ]
+      }
+    },
+    "/api/v1/ontology/incidents/{incident_id}/graph": {
+      "get": {
+        "description": "Return the relation subgraph (evidence chain) around one incident.",
+        "operationId": "get_incident_graph_api_v1_ontology_incidents__incident_id__graph_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "incident_id",
+            "required": true,
+            "schema": {
+              "title": "Incident Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Incident Graph Api V1 Ontology Incidents  Incident Id  Graph Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Incident Graph",
+        "tags": [
+          "API v1",
+          "ontology"
+        ]
+      }
+    },
+    "/api/v1/ontology/meta": {
+      "get": {
+        "description": "Return ontology version, update date, model counts and definition counts.",
+        "operationId": "get_ontology_meta_api_v1_ontology_meta_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Ontology Meta Api V1 Ontology Meta Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Ontology Meta",
+        "tags": [
+          "API v1",
+          "ontology"
         ]
       }
     },

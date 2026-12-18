@@ -1,0 +1,10 @@
+# 采纳（ADOPT）必须建立在 GROUNDED 的建议之上。
+PREFIX mp: <https://memory-palace.example.com/ontology/>
+
+SELECT ?decision ?decisionValue ?run ?evidenceStatus WHERE {
+  ?decision a mp:AdviceDecision ; mp:decision ?decisionValue .
+  FILTER(?decisionValue = "ADOPT")
+  OPTIONAL { ?decision mp:decisionOfAdviceRun ?run }
+  OPTIONAL { ?run mp:evidence_status ?evidenceStatus }
+  FILTER(!BOUND(?run) || !BOUND(?evidenceStatus) || ?evidenceStatus != "GROUNDED")
+}

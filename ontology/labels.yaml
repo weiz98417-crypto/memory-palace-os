@@ -1,0 +1,90 @@
+# Memory Palace OS 业务展示词典
+#
+# 面向回答展示（员工助手/本体问答）的业务中文名称，与机器口径分离：
+# - 枚举中文名默认来自 ontology/scenic.yaml 的 permissible_values（label）；
+#   此处 enum_overrides 只用于把过长/不自然的标签改成更口语的业务说法。
+# - rule_code / tool_name / role 等内部代码在此映射为业务中文名，
+#   回答层不直接暴露内部代码、系统 ID 或表字段名。
+schema_version: "1.0"
+updated_at: "2026-12-17"
+
+roles:
+  admin: 管理员
+  manager: 值班经理
+  operator: 现场员工
+  employee: 员工
+
+rules:
+  VEHICLE_12_RIGHT_REAR_WHEEL: 12 号观光车右后轮异常
+  EAST_GATE_CAPACITY: 东门客流超过容量阈值
+
+tools:
+  record_manager_decision: 车辆处置决策审批
+  send_in_app_alert: 站内告警发送审批
+
+zones:
+  east-gate: 东门集散区
+  vehicle-depot: 观光车场站
+  mountain-road: 山地游线
+  lake-zone: 镜湖游览区
+
+fields:
+  title: 标题
+  name: 名称
+  description: 描述
+  status: 状态
+  lifecycle: 阶段
+  priority: 优先级
+  severity: 严重度
+  business_id: 业务编号
+  created_at: 时间
+  updated_at: 时间
+  completed_at: 完成时间
+  resolved_at: 解除时间
+  closed_at: 关闭时间
+  assigned_user_id: 负责人
+  rule_code: 触发规则
+  query_text: 检索内容
+  normalized_query: 问题
+  score: 相关度
+  version: 版本
+  category: 分类
+  owner: 负责人
+  definition: 说明
+  value: 当前值
+  unit: 单位
+  record_status: 记录状态
+
+enum_overrides:
+  TaskStatus:
+    BLOCKED: 被阻塞
+  AlertStatus:
+    ACTIVE: 活跃
+  Severity:
+    P0: 最高
+    P1: 高
+    P2: 中
+    P3: 低
+    P4: 最低
+
+activities:
+  EVENT_CREATED: 创建事件
+  INCIDENT_CREATED: 创建事件
+  FIELD_EVIDENCE_ADDED: 补充现场证据
+  SOP_RETRIEVED: 检索知识
+  ADVICE_PENDING: 生成建议中
+  ADVICE_READY: 建议已就绪
+  ADVICE_DECIDED: 已做出建议决定
+  ADVICE_SUPERSEDED: 建议已过期
+  ADVICE_DECISION_CORRECTED: 已更正建议决定
+  ADVICE_UNDECIDED_AT_CLOSURE: 关闭时建议未决
+  APPROVAL_REQUESTED: 发起审批
+  APPROVAL_APPROVED: 审批通过
+  APPROVAL_REJECTED: 审批拒绝
+  CONTROLLED_ACTION_EXECUTED: 受控动作已执行
+  TASK_STARTED: 任务开始
+  TASK_COMPLETED: 任务完成
+  DIVERSION_TASK_CREATED: 创建分流任务
+  CLOSURE_SUMMARY_READY: 关闭摘要已生成
+  CLOSURE_SUMMARY_FAILED: 关闭摘要生成失败
+  SOP_RETRIEVED_EMPTY: 未检索到知识
